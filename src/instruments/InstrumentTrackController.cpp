@@ -3003,6 +3003,46 @@ std::vector<InstrumentMidiClipId> InstrumentTrackController::appendDeepCopiedIns
     return out;
 }
 
+InstrumentMidiClipId InstrumentTrackController::replaceInstrumentMidiClipsWithMergedClip(
+    const std::vector<InstrumentMidiClipId>& ids,
+    InstrumentMidiClip merged,
+    const std::size_t insertIndexAfterRemoval) noexcept
+{
+    if (!trackActive_ || ids.empty())
+    {
+        return 0;
+    }
+    const std::unordered_set<InstrumentMidiClipId> kill(ids.begin(), ids.end());
+    for (const InstrumentMidiClipId id : kill)
+    {
+        if (getClipById(id) == nullptr)
+        {
+            return 0;
+        }
+    }
+    clips_.erase(std::remove_if(clips_.begin(),
+                                clips_.end(),
+                                [&](const std::unique_ptr<InstrumentMidiClip>& p) {
+                                    return p != nullptr && kill.count(p->id) > 0;
+                                }),
+                 clips_.end());
+    auto clip = std::make_unique<InstrumentMidiClip>(std::move(merged));
+    clip->id = nextClipId_++;
+    for (auto& n : clip->pattern.timelineNotes)
+    {
+        n.uid = 0;
+        n.editorSelected = false;
+        ensureTimelineNoteUid(n);
+    }
+    const InstrumentMidiClipId nid = clip->id;
+    const std::size_t at = juce::jmin(insertIndexAfterRemoval, clips_.size());
+    clips_.insert(clips_.begin() + (std::ptrdiff_t)at, std::move(clip));
+    selectedClipIds_ = { nid };
+    publishRenderSnapshot();
+    sendChangeMessage();
+    return nid;
+}
+
 void InstrumentTrackController::replaceInstrumentMidiClipSelectionOrdered(
     std::vector<InstrumentMidiClipId> orderedIds) noexcept
 {
@@ -3059,17 +3099,33 @@ void InstrumentTrackController::publishRenderSnapshot()
     snap->playbackEnabled = trackActive_ && powerOn_ && !muted_;
     snap->playbackEnabledIgnoringMute = trackActive_ && powerOn_;
 
+    std::vector<const InstrumentMidiClip*> clipStack;
+    clipStack.reserve(clips_.size());
+    for (const auto& cptr : clips_)
+    {
+        clipStack.push_back(cptr.get());
+    }
+    bakeLayeredClipEvents(clipStack, sr, forcedMidiChannel, *snap);
+    publishBakedRenderSnapshot(std::move(snap));
+}
+
+void InstrumentTrackController::bakeLayeredClipEvents(const std::vector<const InstrumentMidiClip*>& clipsBottomToTop,
+                                                      const double sr,
+                                                      const int forcedMidiChannel,
+                                                      InstrumentTrackRenderSnapshot& outSnap)
+{
+    InstrumentTrackRenderSnapshot* const snap = &outSnap;
     // ---- Layering (MidiLayeredRenderBake.h): the clip stack is `clips_` in stored order, last =
     // topmost. Each clip's audible spans are its window minus the windows of the clips above it;
     // everything below is cut to those spans. The proxy sequencer mirrors this bake line for line
     // (ProxyOfflineSequencer.h) — change both together. ----
     std::vector<const InstrumentMidiClip*> stack; // bottom → top, positive-length clips only
     std::vector<midi_layer_bake::ClipWindow> windows;
-    for (const auto& cptr : clips_)
+    for (const InstrumentMidiClip* cptr : clipsBottomToTop)
     {
         if (cptr != nullptr && cptr->lengthSamples > 0)
         {
-            stack.push_back(cptr.get());
+            stack.push_back(cptr);
             windows.push_back({ cptr->startSamples, cptr->startSamples + cptr->lengthSamples });
         }
     }
@@ -3302,7 +3358,10 @@ void InstrumentTrackController::publishRenderSnapshot()
                              return a.midiChannel < b.midiChannel;
                          });
     }
+}
 
+void InstrumentTrackController::publishBakedRenderSnapshot(std::shared_ptr<InstrumentTrackRenderSnapshot> snap)
+{
     std::int64_t arrangeMinSample = 0;
     std::int64_t arrangeMaxExclusive = -1;
     const int routedNoteRows = (int)snap->notes.size();

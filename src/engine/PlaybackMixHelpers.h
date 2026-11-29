@@ -118,6 +118,18 @@ void copyClipRunToStereoScratch(const AudioClip& clip,
 
 void multiplyStereoScratchLR(float* const* scratchPtrs, int run, float gainL, float gainR) noexcept;
 
+/// Event gain × linear fade-in / fade-out on a stereo scratch run, the clip-level amplitude stage
+/// of every audio render path. `rel0` is the run's first sample relative to the event start.
+/// Unity (0 dB, no fades) leaves the buffer untouched. No allocation.
+void applyEventAmplitudeToStereo(float* scratchL,
+                                 float* scratchR,
+                                 int run,
+                                 std::int64_t rel0,
+                                 std::int64_t eventLength,
+                                 float gainDb,
+                                 std::int64_t fadeInSamples,
+                                 std::int64_t fadeOutSamples) noexcept;
+
 void addStereoScratchToDeviceOutputs(float* const* scratchPtrs,
                                      int run,
                                      int outFrame0,

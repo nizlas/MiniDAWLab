@@ -16,6 +16,7 @@
 #include "app/InstrumentMidiImportCoordinator.h"
 #include "app/LiveMidiInputCoordinator.h"
 #include "app/ClipPasteboardController.h"
+#include "app/ArrangementMergeCoordinator.h"
 #include "app/MainAppDialogs.h"
 #include "app/MainMenuModel.h"
 #include "app/MainWindow.h"
@@ -1748,6 +1749,48 @@ public:
         clipPasteboardController_
             = std::make_unique<ClipPasteboardController>(
                 session, transport, trackLanesView, std::move(clipPasteCallbacks));
+
+        ArrangementMergeCoordinator::Callbacks mergeCallbacks;
+        mergeCallbacks.isEditBlocked = [this] {
+            return anyRecordingInProgress()
+                   || (recordingCoordinator_ != nullptr && recordingCoordinator_->isCountInActive())
+                   || isProjectLoadInProgress();
+        };
+        mergeCallbacks.executeUndoableArrangementEdit
+            = [this](const juce::String& label, std::function<bool()> mutator) {
+                  if (undoRedoCoordinator_ != nullptr)
+                  {
+                      undoRedoCoordinator_->executeUndoableArrangementEdit(label, std::move(mutator));
+                  }
+              };
+        mergeCallbacks.getMidiClipControllerForTrack = [this](const TrackId tid) {
+            return instrumentRuntimeCoordinator_->getMidiClipControllerForTrack(tid);
+        };
+        mergeCallbacks.noteArrangementSelectionUndo = [this](ArrangementSelectionUndoSides sides) {
+            if (undoRedoCoordinator_ != nullptr)
+            {
+                undoRedoCoordinator_->noteArrangementSelectionForCurrentEdit(std::move(sides));
+            }
+        };
+        mergeCallbacks.refreshAfterEdit = [this] {
+            syncViewportFromSession();
+            trackLanesView.syncTracksFromSession();
+            refreshInstrumentUi();
+            rulerView.repaint();
+            trackLanesView.repaint();
+            inspectorView_.refreshFromSession();
+        };
+        mergeCallbacks.showMessage = [](const juce::String& title, const juce::String& text) {
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, title, text);
+        };
+        arrangementMergeCoordinator_ = std::make_unique<ArrangementMergeCoordinator>(
+            session, trackLanesView, std::move(mergeCallbacks));
+        trackLanesView.setOnArrangementEventContextMenuRequested([this] {
+            if (arrangementMergeCoordinator_ != nullptr)
+            {
+                arrangementMergeCoordinator_->showEventContextMenu();
+            }
+        });
 
         addInstrumentTrackCoordinator_ = std::make_unique<AddInstrumentTrackCoordinator>(
             AddInstrumentTrackCoordinator::Refs{ session, *instrumentRuntimeCoordinator_ },
@@ -8737,6 +8780,8 @@ private:
     /// Declared after the undo/proxy coordinators it talks to (all access is null-checked).
     std::unique_ptr<SoloCoordinator> soloCoordinator_;
     std::unique_ptr<ClipPasteboardController> clipPasteboardController_;
+    /// "Merge events" + the arrangement event context menu; may own a worker (joined on destroy).
+    std::unique_ptr<ArrangementMergeCoordinator> arrangementMergeCoordinator_;
     std::unique_ptr<AudioClipImportCoordinator> audioClipImportCoordinator_;
     std::unique_ptr<InstrumentMidiImportCoordinator> instrumentMidiImportCoordinator_;
     std::unique_ptr<Vst3PluginPickerCoordinator> vst3PluginPickerCoordinator_;

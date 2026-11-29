@@ -643,6 +643,21 @@ public:
     bool endArrangementGesture() noexcept;
     void cancelArrangementGesture() noexcept;
 
+    /// [Message thread] Arrangement event context menu (audio and MIDI lanes). The lane has
+    /// already made the clicked event part of the selection (a multi-selection containing it is
+    /// kept); the app root builds and shows the menu for that selection.
+    void setOnArrangementEventContextMenuRequested(std::function<void()> fn) noexcept
+    {
+        onArrangementEventContextMenuRequested_ = std::move(fn);
+    }
+    void requestArrangementEventContextMenu()
+    {
+        if (onArrangementEventContextMenuRequested_)
+        {
+            onArrangementEventContextMenuRequested_();
+        }
+    }
+
     /// [Test] Group-control introspection + the exact mouse-equivalent actions: the chevron
     /// BUTTON bounds (short click toggles) and the NAME LABEL bounds (empty when hidden; long
     /// press begins the inline rename). False / empty when the group has no laid-out control.
@@ -910,6 +925,7 @@ private:
     TrackHeaderPluginHost trackHeaderPluginHost_{};
     std::function<void(TrackId)> onDeleteTrackRequested_;
     std::function<void(TrackId)> onDuplicateTrackRequested_;
+    std::function<void()> onArrangementEventContextMenuRequested_;
     std::function<bool(TrackId)> isTrackInputMonitoredFn_;
     std::function<void(TrackId)> toggleTrackInputMonitorFn_;
     SoloUiHooks soloUiHooks_{};
