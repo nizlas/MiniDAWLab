@@ -1,4 +1,5 @@
 #include "engine/ReadAheadStartupConfig.h"
+#include "io/AppDataDirectory.h"
 
 namespace readahead
 {
@@ -33,8 +34,7 @@ static_assert(kDefaultReadAheadDepth >= kReadAheadDepthMin && kDefaultReadAheadD
 
 juce::File defaultReadAheadPreferenceFile()
 {
-    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("MiniDAWLab")
+    return miniDawAppDataDirectory()
         .getChildFile("read-ahead.xml");
 }
 

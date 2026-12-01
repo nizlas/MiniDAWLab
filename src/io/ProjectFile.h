@@ -422,6 +422,34 @@ struct ProjectFileMidiEditorWorkspaceV1
     int rowLabelMode = 0;
 };
 
+/// One saved window placement group (root `windowPlacementGroups[]`). The project owns its groups;
+/// the machine-local `ui-layout.xml` remembers only the preferred group NUMBER. Each window part is
+/// optional: an absent part leaves that window as it is when the group is restored. Coordinates
+/// are logical screen pixels, the same as the legacy root window objects, stored UNCLAMPED (a
+/// restore fits them to the screens present without changing the stored values).
+struct ProjectFileWindowPlacementGroupV1
+{
+    /// Stable positive number (1, 2, 3 ...). Never renumbered; a new group gets max + 1.
+    int number = 1;
+    /// Optional display name ("Niclas", "Conny"); empty = none.
+    juce::String name;
+    bool hasMainWindow = false;
+    ProjectFileMainWindowBoundsV1 mainWindow;
+    /// Mixer visibility and bounds only (section flags / heights stay in the root `mixerWindow`).
+    bool hasMixer = false;
+    bool mixerOpen = false;
+    bool mixerHasBounds = false;
+    int mixerX = 0;
+    int mixerY = 0;
+    int mixerWidth = 0;
+    int mixerHeight = 0;
+    bool hasMidiEditorWindow = false;
+    ProjectFileMainWindowBoundsV1 midiEditorWindow;
+    /// Editor visibility + bound event (stable track / clip ids, never pointers) + view.
+    bool hasMidiEditorWorkspace = false;
+    ProjectFileMidiEditorWorkspaceV1 midiEditorWorkspace;
+};
+
 /// Optional Audio Mixdown UI settings (root `audioMixdown`); omitted in older projects.
 struct ProjectFileAudioMixdownV1
 {
@@ -537,6 +565,10 @@ struct ProjectFileV1
     /// Optional root `mixerWindow` object; absent in older files → machine-local layout, mixer hidden.
     bool hasMixerWindow = false;
     ProjectFileMixerWindowV1 mixerWindow;
+    /// Optional root `windowPlacementGroups` (omitted when empty; older files have none). Sorted
+    /// by number, numbers unique and positive on read. The legacy root window objects above are
+    /// still written (the active group's placement) so older DAL versions keep opening the layout.
+    std::vector<ProjectFileWindowPlacementGroupV1> windowPlacementGroups;
     /// v25: four persisted Solo memories (explicit `TrackId` sets). Index 0 = memory "1". Entries
     /// are deduplicated and validated against `tracks` on load by `Session` (unknown ids dropped
     /// silently — never a crash, never a false-active solo).

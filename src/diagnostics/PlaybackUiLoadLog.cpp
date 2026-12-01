@@ -1,9 +1,9 @@
 #include "diagnostics/PlaybackUiLoadLog.h"
+#include "io/AppDataDirectory.h"
 
 juce::File getPlaybackUiLoadDiagnosticLogFile()
 {
-    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("MiniDAWLab")
+    return miniDawAppDataDirectory()
         .getChildFile("playback-ui-load.log");
 }
 

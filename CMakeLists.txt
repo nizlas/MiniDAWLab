@@ -42,6 +42,8 @@ target_include_directories(MiniDAWLab PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_sources(MiniDAWLab PRIVATE
     src/app/MainAppWindow.cpp
     src/app/ProjectMainWindowBounds.cpp
+    src/app/WindowPlacementGroups.cpp
+    src/app/WindowPlacementGroupsCoordinator.cpp
     src/app/AddInstrumentTrackCoordinator.cpp
     src/app/ArrangementEventSelectionCoordinator.cpp
     src/app/MainAppDialogs.cpp
@@ -1339,6 +1341,49 @@ target_link_libraries(MixerFocusedTests
         juce::juce_audio_formats
         juce::juce_audio_devices
         juce::juce_audio_processors
+        juce::juce_gui_basics
+        juce::juce_events
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags
+)
+
+# -----------------------------------------------------------------------------
+# WindowPlacementGroupsFocusedTests: saved window placement groups — the pure group set, the
+# coordinator through the production save sequence (Session::saveProjectToFile / readProjectFile),
+# two machine-local ui-layout.xml files, legacy projects, window_screen_fit on synthetic screens and
+# a real DocumentWindow kept off the desktop, and the toolbar strip geometry. No device, no window
+# on screen. Plugin / instrument entry points Session.cpp references are never-executed link stubs.
+# -----------------------------------------------------------------------------
+juce_add_console_app(WindowPlacementGroupsFocusedTests PRODUCT_NAME "WindowPlacementGroupsFocusedTests")
+target_sources(WindowPlacementGroupsFocusedTests PRIVATE
+    tests/selftest/WindowPlacementGroupsFocusedTestsMain.cpp
+    src/app/ProjectMainWindowBounds.cpp
+    src/app/WindowPlacementGroups.cpp
+    src/app/WindowPlacementGroupsCoordinator.cpp
+    src/domain/Session.cpp
+    src/domain/SessionSnapshot.cpp
+    src/domain/SessionRouting.cpp
+    src/domain/Track.cpp
+    src/domain/PlacedClip.cpp
+    src/domain/AudioClip.cpp
+    src/domain/AudioMixdownProjectSettings.cpp
+    src/io/AudioFileLoader.cpp
+    src/io/MonoWavFileWriter.cpp
+    src/io/ProjectFile.cpp
+    src/diagnostics/ProjectLoadDiagnosticLog.cpp
+    src/diagnostics/UndoDiagnosticFileLog.cpp
+    src/transport/Transport.cpp
+    src/ui/UiLayoutSettingsStore.cpp)
+target_include_directories(WindowPlacementGroupsFocusedTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_definitions(WindowPlacementGroupsFocusedTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+    JUCE_PLUGINHOST_VST3=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+target_link_libraries(WindowPlacementGroupsFocusedTests
+    PRIVATE
+        juce::juce_audio_basics
+        juce::juce_audio_formats
+        juce::juce_audio_devices
+        juce::juce_audio_processors
+        juce::juce_cryptography
         juce::juce_gui_basics
         juce::juce_events
         juce::juce_recommended_config_flags

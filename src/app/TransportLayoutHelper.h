@@ -10,6 +10,7 @@ class InspectorView;
 class PlayheadOverlay;
 class EditToolIconStrip;
 class SoloMemoryStrip;
+class WindowPlacementGroupStrip;
 
 namespace mini_daw_app_transport
 {
@@ -70,6 +71,13 @@ struct TransportLayoutRefs
     /// tool strip's left clamp extends past it, so the two never overlap at narrow widths (the
     /// same tight-toolbar strategy the Solo strip already uses). May be null (not constructed).
     juce::ComboBox* trackRowHeightPresetCombo = nullptr;
+
+    /// Window placement group buttons: directly right of the Solo memory BUTTONS (inside the Solo
+    /// strip's spare width when the header column is wide), before the track-height dropdown,
+    /// which then starts past it. Its width shrinks with the toolbar (the strip degrades to a
+    /// compact form itself), so it never overlaps the Solo buttons, the dropdown or the tools.
+    /// May be null (not constructed).
+    WindowPlacementGroupStrip* windowPlacementGroupStrip = nullptr;
 };
 
 /// Width of the vertical scrollbar column reserved right of the arrangement when it is shown.

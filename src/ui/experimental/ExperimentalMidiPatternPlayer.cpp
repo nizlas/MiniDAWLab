@@ -2,6 +2,7 @@
 // compiled into MiniDAWSelftests. The production host binding (enqueue + hasInstrument) lives in
 // ExperimentalMidiPatternPlayerHostBinding.cpp, app target only.
 #include "ExperimentalMidiPatternPlayer.h"
+#include "io/AppDataDirectory.h"
 
 #include "diagnostics/DiagnosticBuildFlags.h"
 
@@ -15,8 +16,7 @@ namespace
 #if MINIDAW_DIAG_INSTRUMENT_LIFECYCLE
     [[nodiscard]] juce::File getExperimentalInstrumentLogFile()
     {
-        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-            .getChildFile("MiniDAWLab")
+        return miniDawAppDataDirectory()
             .getChildFile("experimental-instrument.log");
     }
 #endif

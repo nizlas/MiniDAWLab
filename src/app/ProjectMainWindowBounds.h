@@ -26,9 +26,10 @@ enum class ProjectWindowBoundsRestoreOutcome
 [[nodiscard]] std::optional<ProjectFileMainWindowBoundsV1> captureProjectWindowBoundsForProjectSave(
     juce::DocumentWindow& w) noexcept;
 
-/// Apply saved bounds to a DAL-owned window exactly as saved, clamping only the *position* so the
-/// window stays on a visible display (centred fallback if fully offscreen), then re-maximize if
-/// saved as maximized. The saved size is restored as-is (sanity-capped at 10000 px).
+/// Apply saved bounds to a DAL-owned window, fitted to the screens present now (`window_screen_fit`):
+/// moved (and, for a resizable window, shrunk to no less than its minimum size) so the title bar and
+/// resize borders lie in one display's work area; the primary display when the saved spot is on a
+/// disconnected screen. Re-maximizes if saved maximized. Only the displayed window changes.
 ProjectWindowBoundsRestoreOutcome applyProjectWindowBoundsClamped(
     juce::DocumentWindow& w, const ProjectFileMainWindowBoundsV1& b) noexcept;
 

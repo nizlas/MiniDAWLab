@@ -3,6 +3,7 @@
 // ============================================================================
 
 #include "diagnostics/Spike01StateCapturePanel.h"
+#include "io/AppDataDirectory.h"
 
 #include "app/PortableProjectService.h"  // P1J plan verification (package validator + hashes)
 #include "diagnostics/Spike01MidiDeliveryCounters.h"
@@ -37,8 +38,7 @@ namespace
     {
         static juce::CriticalSection logLock;
         const juce::ScopedLock sl(logLock);
-        const juce::File f = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-                                 .getChildFile("MiniDAWLab")
+        const juce::File f = miniDawAppDataDirectory()
                                  .getChildFile("spike01-capture-log.txt");
         f.getParentDirectory().createDirectory();
         f.appendText(nowIso() + "  " + line + "\n", false, false, "\n");

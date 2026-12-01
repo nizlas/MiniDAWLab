@@ -1,6 +1,7 @@
 #include "ui/mixer/MixerWindow.h"
 
 #include "ui/TransportShortcutKeys.h"
+#include "ui/WindowScreenFit.h"
 
 namespace
 {
@@ -10,39 +11,15 @@ namespace
     constexpr int kMinHeightPx = 320;
     constexpr int kBoundsSettleMs = 300;
 
-    /// Move / shrink `b` so it lies inside a display's user area (keeps the size when it fits).
+    /// Move / shrink `b` (client bounds) so the whole native frame, title bar included, lies inside
+    /// one display's work area (`window_screen_fit`); never below the mixer's minimum size.
     [[nodiscard]] juce::Rectangle<int> clampToDisplays(juce::Rectangle<int> b)
     {
-        const juce::Displays& displays = juce::Desktop::getInstance().getDisplays();
-        const juce::Displays::Display* d = displays.getDisplayForRect(b);
-        if (d == nullptr)
-        {
-            d = displays.getPrimaryDisplay();
-        }
-        if (d == nullptr)
-        {
-            return b;
-        }
-        const juce::Rectangle<int> area = d->userArea;
-        b.setWidth(juce::jlimit(kMinWidthPx, juce::jmax(kMinWidthPx, area.getWidth()), b.getWidth()));
-        b.setHeight(juce::jlimit(kMinHeightPx, juce::jmax(kMinHeightPx, area.getHeight()), b.getHeight()));
-        if (b.getRight() > area.getRight())
-        {
-            b.setX(area.getRight() - b.getWidth());
-        }
-        if (b.getBottom() > area.getBottom())
-        {
-            b.setY(area.getBottom() - b.getHeight());
-        }
-        if (b.getX() < area.getX())
-        {
-            b.setX(area.getX());
-        }
-        if (b.getY() < area.getY())
-        {
-            b.setY(area.getY());
-        }
-        return b;
+        int primary = 0;
+        const auto areas = window_screen_fit::currentWorkAreas(primary);
+        return window_screen_fit::fitClientBounds(b, window_screen_fit::estimatedNativeFrame(), areas, primary,
+                                                  kMinWidthPx, kMinHeightPx, true)
+            .clientBounds;
     }
 } // namespace
 
@@ -93,7 +70,7 @@ void MixerWindow::applyStoredBounds(const juce::Rectangle<int> bounds)
         return;
     }
     applyingBounds_ = true;
-    setBounds(clampToDisplays(bounds));
+    window_screen_fit::applyFitToWindow(*this, window_screen_fit::fitForWindow(*this, bounds));
     applyingBounds_ = false;
 }
 
@@ -106,7 +83,7 @@ void MixerWindow::restoreForProject(const bool open,
     applyingBounds_ = true;
     if (!bounds.isEmpty())
     {
-        setBounds(clampToDisplays(bounds));
+        window_screen_fit::applyFitToWindow(*this, window_screen_fit::fitForWindow(*this, bounds));
     }
     if (content_ != nullptr)
     {

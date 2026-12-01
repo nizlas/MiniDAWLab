@@ -723,6 +723,78 @@ void testPasteInPlaceKeepsSelection()
                && MidiEditorProductionFlowAccess::cohortSize(*r) == 1,
            "double-clicking the visible (topmost) copy edits the copy, not the covered source");
 }
+
+// -----------------------------------------------------------------------------
+// Window placement groups: a group switch applies the editor part through the production
+// presenter by stable track / event ids. Same event -> bounds only (same window, nothing
+// re-created); closed -> hidden; deleted event or track -> skipped, nothing resurrected; another
+// event -> the one editor rebinds (never a second window).
+// -----------------------------------------------------------------------------
+void testPlacementGroupEditor()
+{
+    Harness h;
+    const InstrumentMidiClipId a = addBeat(h, h.trackA, 0, "Beat");
+    const InstrumentMidiClipId b = addBeat(h, h.trackB, 0, "Other");
+    h.doubleClickEvent(h.trackA, 12000);
+    ExperimentalMidiEditorWindow* const first = h.editorWindow.get();
+    expect(first != nullptr && first->isVisible() && first->getBoundInstrumentClipId() == std::optional<std::uint64_t>(a),
+           "placement: the editor is open on event A");
+
+    ProjectFileMainWindowBoundsV1 bounds;
+    bounds.x = 120;
+    bounds.y = 140;
+    bounds.width = 900;
+    bounds.height = 600;
+    ProjectFileMidiEditorWorkspaceV1 onA;
+    onA.open = true;
+    onA.instrumentTrackId = (juce::int64)h.trackA;
+    onA.clipId = (juce::int64)a;
+    for (int i = 0; i < 5; ++i)
+    {
+        h.presenter->applyWindowPlacementGroup(&bounds, &onA);
+        pump(5);
+    }
+    expect(h.editorWindow.get() == first && first->isVisible(),
+           "placement: repeated switches to the same event keep the same editor window (no duplicate, no re-creation)");
+
+    ProjectFileMidiEditorWorkspaceV1 closed;
+    h.presenter->applyWindowPlacementGroup(&bounds, &closed);
+    pump(5);
+    expect(h.editorWindow.get() == first && !first->isVisible(), "placement: a group with the editor closed hides it");
+
+    h.presenter->applyWindowPlacementGroup(&bounds, &onA);
+    pump(10);
+    expect(h.editorWindow.get() != nullptr && h.editorWindow->isVisible()
+               && h.editorWindow->getBoundInstrumentClipId() == std::optional<std::uint64_t>(a),
+           "placement: switching back opens the editor on event A again");
+
+    const std::size_t clipsA = h.ctl(h.trackA).getClips().size();
+    ProjectFileMidiEditorWorkspaceV1 deletedEvent = onA;
+    deletedEvent.clipId = 987654;
+    ExperimentalMidiEditorWindow* const before = h.editorWindow.get();
+    h.presenter->applyWindowPlacementGroup(&bounds, &deletedEvent);
+    pump(5);
+    expect(h.editorWindow.get() == before && before->getBoundInstrumentClipId() == std::optional<std::uint64_t>(a)
+               && h.ctl(h.trackA).getClips().size() == clipsA,
+           "placement: a deleted event is skipped (no crash, nothing restored, editor left as it is)");
+    ProjectFileMidiEditorWorkspaceV1 deletedTrack = onA;
+    deletedTrack.instrumentTrackId = 424242;
+    h.presenter->applyWindowPlacementGroup(&bounds, &deletedTrack);
+    pump(5);
+    expect(h.editorWindow.get() == before, "placement: a deleted track is skipped the same way");
+
+    ProjectFileMidiEditorWorkspaceV1 onB;
+    onB.open = true;
+    onB.instrumentTrackId = (juce::int64)h.trackB;
+    onB.clipId = (juce::int64)b;
+    h.presenter->applyWindowPlacementGroup(&bounds, &onB);
+    pump(10);
+    expect(h.editorWindow.get() != nullptr && h.editorWindow->isVisible()
+               && h.editorWindow->getBoundInstrumentClipId() == std::optional<std::uint64_t>(b),
+           "placement: a group on another event rebinds the one editor to it");
+    expect(h.ctl(h.trackA).getClips().size() == clipsA && h.ctl(h.trackB).getClips().size() == 1,
+           "placement: no event is created or removed by group switches");
+}
 } // namespace
 
 bool isStabilityTestModeActive() noexcept
@@ -730,12 +802,30 @@ bool isStabilityTestModeActive() noexcept
     return false;
 }
 
-int main(int, char**)
+int main(int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    if (argc >= 3 && juce::String(argv[1]) == "--write-placement-fixture")
+    {
+        // A small project for manual window placement checks: two instrument tracks, one MIDI
+        // event each, written through the production save. Plugin fields are cleared afterwards
+        // by the caller so DAL loads no real plug-in.
+        Harness h;
+        (void)addBeat(h, h.trackA, 0, "Beat A");
+        (void)addBeat(h, h.trackB, 48000, "Beat B");
+        const juce::File file(juce::String::fromUTF8(argv[2]));
+        (void)file.getParentDirectory().createDirectory();
+        const bool ok = h.session
+                            .saveProjectToFile(h.transport, file, kRate, nullptr,
+                                               [&h](const TrackId t) { return h.runtime->getMidiClipControllerForTrack(t); })
+                            .wasOk();
+        std::printf("%s\n", ok ? "fixture written" : "fixture failed");
+        return ok ? 0 : 1;
+    }
     testCopyPasteToAnotherTrackSingle();
     testCopyPasteToAnotherTrackMulti();
     testPasteInPlaceKeepsSelection();
+    testPlacementGroupEditor();
     std::printf("%d checks, %d failure(s)\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

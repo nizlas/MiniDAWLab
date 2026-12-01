@@ -786,6 +786,70 @@ void MidiEditorPresenter::tryRestoreMidiEditorWorkspaceAfterProjectLoad(
     }
 }
 
+void MidiEditorPresenter::applyWindowPlacementGroup(const ProjectFileMainWindowBoundsV1* const bounds,
+                                                    const ProjectFileMidiEditorWorkspaceV1* const workspace) noexcept
+{
+    if (bounds != nullptr)
+    {
+        midiEditorWindowBoundsMemo_ = *bounds;
+    }
+    const auto applyBoundsToExistingWindow = [this, bounds]() noexcept {
+        if (bounds != nullptr && midiEditorWindow_ != nullptr)
+        {
+            (void)applyProjectWindowBoundsClamped(*midiEditorWindow_, *bounds);
+        }
+    };
+    if (workspace == nullptr)
+    {
+        applyBoundsToExistingWindow();
+        return;
+    }
+    if (!workspace->open)
+    {
+        applyBoundsToExistingWindow();
+        if (midiEditorWindow_ != nullptr && midiEditorWindow_->isVisible())
+        {
+            midiEditorWindow_->closeButtonPressed();
+        }
+        return;
+    }
+    const auto tid = static_cast<TrackId>(workspace->instrumentTrackId);
+    const auto clipId = static_cast<InstrumentMidiClipId>(workspace->clipId);
+    InstrumentTrackController* const ctl = (tid != 0 && callbacks_.getInstrumentControllerForTrack != nullptr)
+                                               ? callbacks_.getInstrumentControllerForTrack(tid)
+                                               : nullptr;
+    if (ctl == nullptr || clipId == 0 || ctl->getClipById(clipId) == nullptr)
+    {
+        // The group's event (or its track) no longer exists: never resurrect it.
+        juce::Logger::writeToLog("[WindowPlacementGroups] MIDI editor event track=" + juce::String(workspace->instrumentTrackId)
+                                 + " clip=" + juce::String(workspace->clipId) + " missing; editor left as it is");
+        applyBoundsToExistingWindow();
+        return;
+    }
+    const bool sameEventShown = midiEditorWindow_ != nullptr && midiEditorWindow_->isVisible()
+                                && midiEditorOpenedForInstrumentTrackId_.has_value()
+                                && *midiEditorOpenedForInstrumentTrackId_ == tid
+                                && midiEditorWindow_->getBoundInstrumentClipId().has_value()
+                                && *midiEditorWindow_->getBoundInstrumentClipId() == static_cast<std::uint64_t>(clipId);
+    if (sameEventShown)
+    {
+        applyBoundsToExistingWindow();
+        return;
+    }
+    midiEditorUiStateMemo_.topVisibleMidiPitch = workspace->topVisibleMidiPitch;
+    midiEditorUiStateMemo_.velocityLaneHeight = workspace->velocityLaneHeight;
+    midiEditorUiStateMemo_.rowLabelMode = workspace->rowLabelMode;
+    midiEditorUiStateMemoTrackId_ = tid;
+    // `openMidiEditorForInstrumentClip` remembers the live window's bounds first; restore the
+    // group's bounds into the memo afterwards so the new window gets them.
+    const std::optional<ProjectFileMainWindowBoundsV1> wanted = midiEditorWindowBoundsMemo_;
+    if (midiEditorWindow_ != nullptr && wanted.has_value())
+    {
+        (void)applyProjectWindowBoundsClamped(*midiEditorWindow_, *wanted);
+    }
+    openMidiEditorForInstrumentClip(tid, clipId);
+}
+
 void MidiEditorPresenter::resetWindowAndBookingIfOpenOnTrack(const TrackId tid) noexcept
 {
     if (midiEditorWindow_.get() == nullptr)

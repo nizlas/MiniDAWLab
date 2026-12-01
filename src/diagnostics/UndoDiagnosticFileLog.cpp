@@ -3,13 +3,13 @@
 // =============================================================================
 
 #include "diagnostics/UndoDiagnosticFileLog.h"
+#include "io/AppDataDirectory.h"
 
 namespace
 {
     [[nodiscard]] juce::File getUndoDiagnosticLogFile()
     {
-        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-            .getChildFile("MiniDAWLab")
+        return miniDawAppDataDirectory()
             .getChildFile("undo-diagnostics.log");
     }
 }

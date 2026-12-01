@@ -6,8 +6,8 @@
 //
 // ROLE
 //   Small XML store for workstation-level layout preferences that are NOT part of a project:
-//   the shared track-header column width, the mixer window's bounds and the mixer's global
-//   section flags. Lives next to the other app-level settings in `%APPDATA%\MiniDAWLab\`
+//   the shared track-header column width, the mixer window's bounds, the mixer's global
+//   section flags and the preferred window placement group number. Lives next to the other app-level settings in `%APPDATA%\MiniDAWLab\`
 //   (`audio-device.xml`, `audio-latency.xml`) as `ui-layout.xml`.
 //
 // SCOPE DECISION
@@ -65,6 +65,11 @@ public:
     [[nodiscard]] std::optional<int> getMixerSectionHeightPx(const juce::String& key) const;
     void setMixerSectionHeightPx(const juce::String& key, int heightPx);
 
+    /// Preferred window placement group NUMBER on this machine (see `WindowPlacementGroupSet`). Only a
+    /// successful explicit Save/Save As sets it; opening a project that lacks it never changes it.
+    [[nodiscard]] std::optional<int> getPreferredWindowPlacementGroup() const noexcept { return preferredWindowPlacementGroup_; }
+    void setPreferredWindowPlacementGroup(int number) noexcept;
+
     /// Writes the whole file (creates the folder if needed). Logs and keeps going on failure.
     void save();
 
@@ -76,4 +81,5 @@ private:
     std::optional<juce::Rectangle<int>> mixerWindowBounds_;
     std::map<juce::String, bool> mixerSectionShown_;
     std::map<juce::String, int> mixerSectionHeightPx_;
+    std::optional<int> preferredWindowPlacementGroup_;
 };
