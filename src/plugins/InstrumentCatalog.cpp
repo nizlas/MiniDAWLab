@@ -1,4 +1,5 @@
 #include "plugins/InstrumentCatalog.h"
+#include "io/AppDataDirectory.h"
 
 #include "diagnostics/ProjectLoadDiagnosticLog.h"
 #include "plugins/PluginDiscovery.h"
@@ -13,8 +14,7 @@ namespace
 {
     [[nodiscard]] juce::File instrumentCatalogRescanLogFileInternal()
     {
-        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-            .getChildFile("MiniDAWLab")
+        return miniDawAppDataDirectory()
             .getChildFile("instrument-catalog-rescan.log");
     }
 
@@ -129,8 +129,7 @@ namespace
 
 juce::File getInstrumentCatalogV1CacheFile()
 {
-    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("MiniDAWLab")
+    return miniDawAppDataDirectory()
         .getChildFile("instrument-catalog-v1.xml");
 }
 

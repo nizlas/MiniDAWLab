@@ -1,9 +1,9 @@
 #include "diagnostics/ProjectLoadDiagnosticLog.h"
+#include "io/AppDataDirectory.h"
 
 juce::File getProjectLoadDiagnosticLogFile()
 {
-    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("MiniDAWLab")
+    return miniDawAppDataDirectory()
         .getChildFile("project-load-diag.log");
 }
 
@@ -27,8 +27,7 @@ void appendProjectLoadDiagnosticLine(const juce::String& message)
 
 juce::File getProjectSaveDiagnosticLogFile()
 {
-    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("MiniDAWLab")
+    return miniDawAppDataDirectory()
         .getChildFile("project-save-diag.log");
 }
 

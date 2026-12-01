@@ -70,7 +70,7 @@ void MixerWindow::applyStoredBounds(const juce::Rectangle<int> bounds)
         return;
     }
     applyingBounds_ = true;
-    setBounds(clampToDisplays(bounds));
+    window_screen_fit::applyFitToWindow(*this, window_screen_fit::fitForWindow(*this, bounds));
     applyingBounds_ = false;
 }
 
@@ -83,7 +83,7 @@ void MixerWindow::restoreForProject(const bool open,
     applyingBounds_ = true;
     if (!bounds.isEmpty())
     {
-        setBounds(clampToDisplays(bounds));
+        window_screen_fit::applyFitToWindow(*this, window_screen_fit::fitForWindow(*this, bounds));
     }
     if (content_ != nullptr)
     {

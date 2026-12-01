@@ -1,4 +1,5 @@
 #include "ExperimentalMidiEditorWindow.h"
+#include "ui/WindowScreenFit.h"
 #include "io/InstrumentMidiClipExport.h"
 #include "ExperimentalMidiPattern.h"
 #include "ExperimentalMidiPatternPlayer.h"
@@ -803,11 +804,19 @@ public:
         // computed two-row minimum (derived from the visible control widths and spacing) so the
         // second row wraps instead of clipping. Height minimum stays free (shrink-wrap steer).
         {
-            const int minClientW =
+            int minClientW =
                 midi_editor_toolbar::minimumWidthForRows(items, midi_editor_toolbar::kMaxRows)
                 + 2 * kToolbarSideInsetPx;
             if (auto* win = dynamic_cast<juce::ResizableWindow*>(getTopLevelComponent()))
             {
+                // Never wider than the screen's work area allows (small laptop): the window must
+                // stay fully on screen and resizable; the toolbar then clips at its right end.
+                // Same rule as window_screen_fit: half the work area when the toolbar minimum is wider.
+                const int maxClientW = window_screen_fit::maxClientSizeFor(*win).x;
+                if (minClientW > maxClientW)
+                {
+                    minClientW = juce::jmax(1, maxClientW / 2);
+                }
                 if (auto* c = win->getConstrainer(); c != nullptr && c->getMinimumWidth() != minClientW)
                 {
                     win->setResizeLimits(minClientW, 1, 10000, 10000);

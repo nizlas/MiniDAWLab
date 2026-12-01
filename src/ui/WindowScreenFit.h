@@ -13,7 +13,9 @@
 // RULES (pure `fitClientBounds`)
 //   * Target display: the one the window (frame included) overlaps most; when it overlaps none
 //     (a disconnected screen) the window is centred on the primary display.
-//   * Shrink only when allowed (resizable windows), never below the window's minimum client size.
+//   * Shrink only when allowed (resizable windows), not below the window's minimum client size —
+//     unless that minimum is larger than the work area: then the minimum becomes half the work area
+//     in that dimension (`minimumCapped`) and the caller lowers the window's minimum, so it can still be resized.
 //   * Then move so the frame lies inside the work area. When the frame is still larger than the
 //     area (a fixed-size plugin editor, or a minimum size larger than the screen) the frame's
 //     top-left corner is placed at the area's top-left, so the title bar is always reachable.
@@ -38,8 +40,13 @@ namespace window_screen_fit
         juce::Rectangle<int> clientBounds;
         bool moved = false;
         bool shrunk = false;
-        /// The frame is still larger than the work area (window not resizable or minimum too large).
+        /// The frame is still larger than the work area (only a window that may not shrink).
         bool largerThanWorkArea = false;
+        /// The window's minimum client size was larger than the work area allows; the fit used
+        /// `effectiveMinimum` instead, and the caller lowers the window's minimum to it so the user
+        /// can still reach and resize the window (`applyFitToWindow`).
+        bool minimumCapped = false;
+        juce::Point<int> effectiveMinimum;
     };
 
     /// Pure fit of `client` (screen coordinates, logical px) with native `frame` around it.
@@ -79,17 +86,32 @@ namespace window_screen_fit
         }
         const juce::Rectangle<int> ua = workAreas[(size_t) bestIndex];
 
-        const int minOuterW = juce::jmax(1, minClientWidth) + frame.getLeftAndRight();
-        const int minOuterH = juce::jmax(1, minClientHeight) + frame.getTopAndBottom();
+        int minOuterW = juce::jmax(1, minClientWidth) + frame.getLeftAndRight();
+        int minOuterH = juce::jmax(1, minClientHeight) + frame.getTopAndBottom();
         int w = outer.getWidth();
         int h = outer.getHeight();
         if (allowShrink)
         {
-            w = juce::jmin(w, juce::jmax(ua.getWidth(), minOuterW));
-            h = juce::jmin(h, juce::jmax(ua.getHeight(), minOuterH));
-            w = juce::jmax(w, minOuterW);
-            h = juce::jmax(h, minOuterH);
+            // A minimum larger than the work area is capped to it: the whole frame, title bar and
+            // every resize border stay on screen (the window's own minimum is lowered by the caller).
+            // In a dimension that does not fit, the new minimum is half the work area, so the
+            // window still fills the screen but can be resized smaller as well.
+            if (minOuterW > ua.getWidth() || minOuterH > ua.getHeight())
+            {
+                if (minOuterW > ua.getWidth())
+                {
+                    minOuterW = juce::jmax(frame.getLeftAndRight() + 1, ua.getWidth() / 2);
+                }
+                if (minOuterH > ua.getHeight())
+                {
+                    minOuterH = juce::jmax(frame.getTopAndBottom() + 1, ua.getHeight() / 2);
+                }
+                r.minimumCapped = true;
+            }
+            w = juce::jlimit(minOuterW, juce::jmax(minOuterW, ua.getWidth()), w);
+            h = juce::jlimit(minOuterH, juce::jmax(minOuterH, ua.getHeight()), h);
         }
+        r.effectiveMinimum = { juce::jmax(1, minOuterW - frame.getLeftAndRight()), juce::jmax(1, minOuterH - frame.getTopAndBottom()) };
         r.shrunk = (w < outer.getWidth() || h < outer.getHeight());
         r.largerThanWorkArea = (w > ua.getWidth() || h > ua.getHeight());
         const int x = w <= ua.getWidth() ? juce::jlimit(ua.getX(), ua.getRight() - w, start.getX()) : ua.getX();
@@ -154,15 +176,59 @@ namespace window_screen_fit
         return fitClientBounds(client, frameFor(w), areas, primary, minW, minH, w.isResizable());
     }
 
+    /// Apply a fit: lower the window's minimum first when it was capped (so the constrainer never
+    /// pushes the window back off screen), then set the bounds.
+    inline void applyFitToWindow(juce::ResizableWindow& w, const FitResult& r)
+    {
+        if (r.minimumCapped)
+        {
+            if (auto* c = w.getConstrainer())
+            {
+                c->setMinimumSize(juce::jmin(c->getMinimumWidth(), r.effectiveMinimum.x),
+                                  juce::jmin(c->getMinimumHeight(), r.effectiveMinimum.y));
+            }
+            juce::Logger::writeToLog("[WindowFit] " + w.getName() + ": minimum size lowered to "
+                                     + juce::String(r.effectiveMinimum.x) + "x" + juce::String(r.effectiveMinimum.y)
+                                     + " to fit the screen work area");
+        }
+        if (r.clientBounds != w.getBounds())
+        {
+            w.setBounds(r.clientBounds);
+        }
+    }
+
+    /// Largest client size `w` can have on the display it overlaps most (work area minus frame).
+    [[nodiscard]] inline juce::Point<int> maxClientSizeFor(const juce::ResizableWindow& w)
+    {
+        int primary = 0;
+        const auto areas = currentWorkAreas(primary);
+        if (areas.empty())
+        {
+            return { 10000, 10000 };
+        }
+        const juce::BorderSize<int> frame = frameFor(w);
+        const juce::Rectangle<int> outer = frame.addedTo(w.getBounds());
+        juce::Rectangle<int> best = areas[(size_t) juce::jlimit(0, (int) areas.size() - 1, primary)];
+        long long bestArea = 0;
+        for (const auto& a : areas)
+        {
+            const auto inter = outer.getIntersection(a);
+            const long long area = (long long) inter.getWidth() * inter.getHeight();
+            if (area > bestArea)
+            {
+                bestArea = area;
+                best = a;
+            }
+        }
+        return { juce::jmax(1, best.getWidth() - frame.getLeftAndRight()), juce::jmax(1, best.getHeight() - frame.getTopAndBottom()) };
+    }
+
     /// Fit `w`'s current bounds and apply them when they change; logs when a fixed-size window is
     /// larger than the work area (DAL cannot resize such a plugin editor).
     inline FitResult fitWindowInPlace(juce::ResizableWindow& w, const juce::String& logLabel)
     {
         const FitResult r = fitForWindow(w, w.getScreenBounds());
-        if (r.clientBounds != w.getScreenBounds())
-        {
-            w.setBounds(r.clientBounds);
-        }
+        applyFitToWindow(w, r);
         if (r.largerThanWorkArea)
         {
             juce::Logger::writeToLog("[WindowFit] " + logLabel

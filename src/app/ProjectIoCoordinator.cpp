@@ -1,4 +1,5 @@
 #include "app/ProjectIoCoordinator.h"
+#include "io/AppDataDirectory.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -354,8 +355,7 @@ namespace
 
     [[nodiscard]] juce::File autosaveAppDataDirectory()
     {
-        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-            .getChildFile("MiniDAWLab");
+        return miniDawAppDataDirectory();
     }
 
     [[nodiscard]] juce::File autosavePointerFile()

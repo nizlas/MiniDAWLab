@@ -1,4 +1,5 @@
 #include "audio/AudioDeviceInfo.h"
+#include "io/AppDataDirectory.h"
 
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_data_structures/juce_data_structures.h>
@@ -187,15 +188,13 @@ juce::String mini_daw::describeActiveAudioDeviceMultiLine(juce::AudioDeviceManag
 
 juce::File mini_daw::getAudioSettingsFile()
 {
-    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("MiniDAWLab")
+    return miniDawAppDataDirectory()
         .getChildFile("audio-device.xml");
 }
 
 juce::File mini_daw::getLatencySettingsFile()
 {
-    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("MiniDAWLab")
+    return miniDawAppDataDirectory()
         .getChildFile("audio-latency.xml");
 }
 

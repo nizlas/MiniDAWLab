@@ -452,12 +452,18 @@ namespace
                   && frame.addedTo(fixed.clientBounds).getTopLeft() == juce::Point<int>(0, 0),
               "fit: a fixed-size editor larger than the screen keeps its size with the title bar reachable");
 
-        // Minimum size larger than a tiny work area: kept at minimum, title bar reachable.
+        // Minimum size larger than a tiny work area (DAL's own resizable windows): the minimum is
+        // capped to the work area so the whole frame - title bar and every resize border - is on
+        // screen; the caller lowers the window's minimum to `effectiveMinimum`.
         const std::vector<juce::Rectangle<int>> tiny { { 0, 0, 400, 300 } };
         const FitResult min = fitClientBounds({ 50, 50, 900, 700 }, frame, tiny, 0, 480, 320, true);
-        check(min.clientBounds.getWidth() == 480 && min.clientBounds.getHeight() == 320
-                  && frame.addedTo(min.clientBounds).getTopLeft() == juce::Point<int>(0, 0),
-              "fit: never below the minimum size; title bar at the top-left when the screen is smaller");
+        check(min.minimumCapped && inside(min, tiny[0]) && !min.largerThanWorkArea
+                  && min.effectiveMinimum == juce::Point<int>(200 - 16, 150 - 39)
+                  && min.clientBounds.getWidth() == 400 - 16,
+              "fit: a minimum larger than the work area is capped; the whole frame stays on screen");
+        const FitResult normalMin = fitClientBounds({ 50, 50, 900, 700 }, frame, laptop, 0, 480, 320, true);
+        check(!normalMin.minimumCapped && normalMin.effectiveMinimum == juce::Point<int>(480, 320),
+              "fit: a minimum that fits is kept as it is");
 
         // Smallest supported laptop: the main window, mixer and MIDI editor minimums all fit.
         const std::vector<juce::Rectangle<int>> small { { 0, 0, 1093, 566 } }; // 1366x768 @125% minus taskbar
@@ -557,6 +563,77 @@ namespace
         check(c.selectGroup(1) && c.groups().active().mainWindow.width == 8000, "clamp: switching back fits again without storing the fit");
     }
 
+
+    // --- real native window: the peer's actual frame, minimum larger than the work area ------------
+    struct DesktopTestWindow final : juce::DocumentWindow
+    {
+        DesktopTestWindow()
+            : DocumentWindow("placement frame test", juce::Colours::black, DocumentWindow::allButtons, true)
+        {
+            setUsingNativeTitleBar(true);
+            setResizable(true, false);
+            setResizeLimits(320, 240, 10000, 10000);
+            setBounds(100, 100, 800, 600); // on the desktop, never made visible
+        }
+    };
+
+    void testRealFrameAndMinimum()
+    {
+        DesktopTestWindow window;
+        auto* peer = window.getPeer();
+        const auto actual = peer != nullptr ? peer->getFrameSizeIfPresent() : juce::ComponentPeer::OptionalBorderSize{};
+        check(peer != nullptr && static_cast<bool>(actual) && actual->getTop() > 0,
+              "frame: the created native window reports its real frame (title bar height > 0)");
+        if (static_cast<bool>(actual))
+        {
+            std::printf("       real frame t/l/b/r = %d/%d/%d/%d (estimate 31/8/8/8)\n", actual->getTop(), actual->getLeft(),
+                        actual->getBottom(), actual->getRight());
+            check(window_screen_fit::frameFor(window) == *actual, "frame: the fit uses the real frame once the window exists");
+        }
+        int primary = 0;
+        const auto areas = window_screen_fit::currentWorkAreas(primary);
+        const auto onOneScreen = [&] {
+            const juce::Rectangle<int> outer = window_screen_fit::frameFor(window).addedTo(window.getBounds());
+            for (const auto& a : areas)
+            {
+                if (a.contains(outer))
+                {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        ProjectFileMainWindowBoundsV1 huge;
+        huge.x = 15000;
+        huge.y = -3000;
+        huge.width = 9000;
+        huge.height = 6000;
+        (void) applyProjectWindowBoundsClamped(window, huge);
+        check(onOneScreen(), "frame: a huge saved placement is fitted with the real frame inside one work area");
+
+        // A minimum larger than any screen here (e.g. a wide MIDI editor toolbar on a laptop).
+        juce::Rectangle<int> largest;
+        for (const auto& a : areas)
+        {
+            largest = largest.getUnion(juce::Rectangle<int>(0, 0, a.getWidth(), a.getHeight()));
+        }
+        window.setResizeLimits(largest.getWidth() + 400, largest.getHeight() + 400, 20000, 20000);
+        ProjectFileMainWindowBoundsV1 saved;
+        saved.x = 0;
+        saved.y = 0;
+        saved.width = largest.getWidth() + 600;
+        saved.height = largest.getHeight() + 600;
+        (void) applyProjectWindowBoundsClamped(window, saved);
+        check(onOneScreen(), "frame: with a minimum larger than the screen, the whole frame (title bar, borders) stays on screen");
+        auto* c = window.getConstrainer();
+        check(c != nullptr && c->getMinimumWidth() <= window.getWidth() && c->getMinimumHeight() <= window.getHeight(),
+              "frame: the window's minimum is lowered to what fits, so it can still be resized");
+        juce::Rectangle<int> b = window.getBounds();
+        c->setBoundsForComponent(&window, b.withSize(b.getWidth() - 50, b.getHeight() - 50), false, false, true, true);
+        check(window.getWidth() == b.getWidth() - 50 && onOneScreen(), "frame: a user resize (smaller) is accepted and stays on screen");
+    }
+
     // --- strip geometry ------------------------------------------------------------------------------
     void testStripGeometry()
     {
@@ -612,6 +689,7 @@ int main(int, char**)
     testMachinesAndProjects();
     testPureFit();
     testClampDoesNotChangeStoredGroup();
+    testRealFrameAndMinimum();
     testStripGeometry();
     std::printf("\n%d checks, %d failure(s)\n", checks, failures);
     (void) tempDir().deleteRecursively();

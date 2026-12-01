@@ -1,4 +1,5 @@
 #include "ui/UiLayoutSettingsStore.h"
+#include "io/AppDataDirectory.h"
 
 #include <cstdlib>
 
@@ -39,8 +40,7 @@ UiLayoutSettingsStore::UiLayoutSettingsStore(juce::File persistenceFile)
 
 juce::File UiLayoutSettingsStore::defaultFile()
 {
-    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("MiniDAWLab")
+    return miniDawAppDataDirectory()
         .getChildFile("ui-layout.xml");
 }
 

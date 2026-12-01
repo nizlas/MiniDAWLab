@@ -802,9 +802,26 @@ bool isStabilityTestModeActive() noexcept
     return false;
 }
 
-int main(int, char**)
+int main(int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    if (argc >= 3 && juce::String(argv[1]) == "--write-placement-fixture")
+    {
+        // A small project for manual window placement checks: two instrument tracks, one MIDI
+        // event each, written through the production save. Plugin fields are cleared afterwards
+        // by the caller so DAL loads no real plug-in.
+        Harness h;
+        (void)addBeat(h, h.trackA, 0, "Beat A");
+        (void)addBeat(h, h.trackB, 48000, "Beat B");
+        const juce::File file(juce::String::fromUTF8(argv[2]));
+        (void)file.getParentDirectory().createDirectory();
+        const bool ok = h.session
+                            .saveProjectToFile(h.transport, file, kRate, nullptr,
+                                               [&h](const TrackId t) { return h.runtime->getMidiClipControllerForTrack(t); })
+                            .wasOk();
+        std::printf("%s\n", ok ? "fixture written" : "fixture failed");
+        return ok ? 0 : 1;
+    }
     testCopyPasteToAnotherTrackSingle();
     testCopyPasteToAnotherTrackMulti();
     testPasteInPlaceKeepsSelection();

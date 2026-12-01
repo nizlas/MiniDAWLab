@@ -1,4 +1,5 @@
 #include "plugins/PluginDiscovery.h"
+#include "io/AppDataDirectory.h"
 
 #include "plugins/Vst3ChildProcessScan.h"
 
@@ -92,8 +93,7 @@ mini_daw::PluginPickerSupport mini_daw::classifyVst3Candidate(const juce::String
 
 juce::File mini_daw::getVst3SearchPathsFile()
 {
-    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("MiniDAWLab")
+    return miniDawAppDataDirectory()
         .getChildFile("vst3-search-paths.xml");
 }
 

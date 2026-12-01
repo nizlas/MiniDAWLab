@@ -80,7 +80,7 @@ ProjectWindowBoundsRestoreOutcome applyProjectWindowBoundsClamped(
         overlapsAnyDisplay = overlapsAnyDisplay || !proposed.getIntersection(a).isEmpty();
     }
     const window_screen_fit::FitResult fit = window_screen_fit::fitForWindow(w, proposed);
-    w.setBounds(fit.clientBounds);
+    window_screen_fit::applyFitToWindow(w, fit);
     reapplyMaximizedIfSaved();
     relayoutAndRepaint();
     if (!overlapsAnyDisplay)

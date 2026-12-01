@@ -185,15 +185,26 @@ namespace
 
 void installCrashDumpHandler() noexcept
 {
-    wchar_t appData[MAX_PATH] = {};
-    const DWORD n = ::GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH);
-    if (n == 0 || n >= MAX_PATH)
+    // Same folder as `miniDawAppDataDirectory()`: MINIDAWLAB_SETTINGS_DIR (isolated test runs)
+    // when set, else %APPDATA%\MiniDAWLab.
+    wchar_t overrideDir[MAX_PATH] = {};
+    const DWORD o = ::GetEnvironmentVariableW(L"MINIDAWLAB_SETTINGS_DIR", overrideDir, MAX_PATH);
+    if (o > 0 && o < MAX_PATH - 32)
     {
-        return; // No APPDATA: crash dumps unavailable; nothing else to do.
+        ::swprintf_s(gAppDataMiniDawDir, L"%s", overrideDir);
     }
-    ::swprintf_s(gAppDataMiniDawDir, L"%s\\MiniDAWLab", appData);
-    ::swprintf_s(gCrashDumpDir, L"%s\\MiniDAWLab\\crash-dumps", appData);
-    ::swprintf_s(gLastOperationPath, L"%s\\MiniDAWLab\\last-operation.txt", appData);
+    else
+    {
+        wchar_t appData[MAX_PATH] = {};
+        const DWORD n = ::GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH);
+        if (n == 0 || n >= MAX_PATH)
+        {
+            return; // No APPDATA: crash dumps unavailable; nothing else to do.
+        }
+        ::swprintf_s(gAppDataMiniDawDir, L"%s\\MiniDAWLab", appData);
+    }
+    ::swprintf_s(gCrashDumpDir, L"%s\\crash-dumps", gAppDataMiniDawDir);
+    ::swprintf_s(gLastOperationPath, L"%s\\last-operation.txt", gAppDataMiniDawDir);
     ::GetModuleFileNameW(nullptr, gExePath, MAX_PATH);
 #if defined(JUCE_APPLICATION_VERSION_STRING)
     ::strncpy_s(gVersionString, JUCE_APPLICATION_VERSION_STRING, _TRUNCATE);

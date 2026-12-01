@@ -8,6 +8,7 @@
 // =============================================================================
 
 #include <juce_audio_basics/juce_audio_basics.h>
+#include "io/AppDataDirectory.h"
 #include "plugins/ExperimentalInstrumentHost.h"
 #include "ui/WindowScreenFit.h"
 
@@ -1255,16 +1256,14 @@ namespace
 #if MINIDAW_DIAG_INSTRUMENT_LIFECYCLE
     [[nodiscard]] juce::File getExperimentalInstrumentLogFile()
     {
-        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-            .getChildFile("MiniDAWLab")
+        return miniDawAppDataDirectory()
             .getChildFile("experimental-instrument.log");
     }
 #endif
 
     [[nodiscard]] juce::File getExperimentalVst3ScanDiagnosticLogFile()
     {
-        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-            .getChildFile("MiniDAWLab")
+        return miniDawAppDataDirectory()
             .getChildFile("experimental-vst3-scan-diagnostic.log");
     }
 

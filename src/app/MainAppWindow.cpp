@@ -1,6 +1,7 @@
 ﻿#include <JuceHeader.h>
 
 #include <algorithm>
+#include "io/AppDataDirectory.h"
 #include <cmath>
 #include <limits>
 #include <functional>
@@ -6883,8 +6884,7 @@ private:
         ctx.describeAutosavePointerIssue = []() -> juce::String
         {
             const juce::File pointer
-                = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-                      .getChildFile("MiniDAWLab")
+                = miniDawAppDataDirectory()
                       .getChildFile("autosave-location.txt");
             if (!pointer.existsAsFile())
             {
@@ -7495,8 +7495,7 @@ private:
         };
         L.isStructuralEditBlocked = [this] { return trackLanesView.isStructuralTimelineEditBlocked(); };
         L.tailProjectLoadDiagnosticLog = [](const int maxLines) -> juce::StringArray {
-            const juce::File log = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-                                       .getChildFile("MiniDAWLab")
+            const juce::File log = miniDawAppDataDirectory()
                                        .getChildFile("project-load-diag.log");
             juce::StringArray all;
             if (log.existsAsFile())
