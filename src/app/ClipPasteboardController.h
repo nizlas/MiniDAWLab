@@ -85,4 +85,7 @@ private:
     TrackLanesView& trackLanesView_;
     Callbacks callbacks_;
     std::optional<ClipboardPayload> clipboard_;
+    /// Active track when the clipboard was filled (Copy / Cut). A different MIDI-capable active
+    /// track at Paste time is the user's explicit choice of target (header click after copying).
+    TrackId activeTrackAtCopy_ = kInvalidTrackId;
 };

@@ -343,7 +343,11 @@ bool MidiEditorPresenter::reconcileOpenCohort(const juce::String& detachReasonIf
         return false;
     }
     midiEditorOpenedForInstrumentTrackId_ = active.trackId;
-    alignInstrumentClipSelectionForMidiEditor(*ctl, active.clipId);
+    // No arrangement selection change here. This runs after every arrangement / instrument edit
+    // and after undo / redo; the edit (Paste, Move, Delete) or the undo step's own selection
+    // restore owns the selection. Re-selecting the editor's event here used to put the copied
+    // source back into the selection right after a Paste, so the next paste, delete or
+    // double-click acted on the old event. Only an explicit open aligns the selection.
     wireMidiEditorForOpenClip(active.trackId, clip);
     publishOpenCohortToWindow(nullptr);
     if constexpr (undo_diagnostic::kUndoDiag)
