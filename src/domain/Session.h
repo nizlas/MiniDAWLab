@@ -548,7 +548,9 @@ public:
         std::optional<ProjectFileTrackRowHeightsV1> trackRowHeightsForSave = std::nullopt,
         /// Optional mixer window. nullopt omits the key (older projects, and any save that
         /// has no mixer window yet). Present on Save, Save As and autosave when the window exists.
-        std::optional<ProjectFileMixerWindowV1> mixerWindowForSave = std::nullopt);
+        std::optional<ProjectFileMixerWindowV1> mixerWindowForSave = std::nullopt,
+        /// Optional window placement groups (root `windowPlacementGroups`); empty / nullopt omits it.
+        std::optional<std::vector<ProjectFileWindowPlacementGroupV1>> windowPlacementGroupsForSave = std::nullopt);
 
     // Optional `pluginHost`: clears all plugin instances first, then after a successful timeline load
     // restores inserts from **v8** track fields (missing files append `[plugin]` lines to `outSkippedClipDetails`).

@@ -585,6 +585,12 @@ void ProjectIoCoordinator::saveProjectThen(std::function<void(bool)> onDone)
         {
             mixerWindow = callbacks_.getMixerWindowForProjectSave();
         }
+        std::optional<std::vector<ProjectFileWindowPlacementGroupV1>> placementGroups;
+        if (callbacks_.getWindowPlacementGroupsForProjectSave != nullptr)
+        {
+            placementGroups = callbacks_.getWindowPlacementGroupsForProjectSave(true);
+        }
+
         writeLastOperationBreadcrumb("project save start: "
                                      + session_.getCurrentProjectFile().getFullPathName());
         juce::Result r = juce::Result::ok();
@@ -605,7 +611,8 @@ void ProjectIoCoordinator::saveProjectThen(std::function<void(bool)> onDone)
                           midiEditorWinBounds,
                           midiEditorWorkspace,
                           trackRowHeights,
-                          mixerWindow)
+                          mixerWindow,
+                          placementGroups)
                     : failedCaptureWindowResult();
         }
         if (!r.wasOk())
@@ -741,6 +748,12 @@ void ProjectIoCoordinator::saveProjectThen(std::function<void(bool)> onDone)
         {
             mixerWindow = callbacks_.getMixerWindowForProjectSave();
         }
+        std::optional<std::vector<ProjectFileWindowPlacementGroupV1>> placementGroups;
+        if (callbacks_.getWindowPlacementGroupsForProjectSave != nullptr)
+        {
+            placementGroups = callbacks_.getWindowPlacementGroupsForProjectSave(true);
+        }
+
         writeLastOperationBreadcrumb("project save start: " + projectFile.getFullPathName());
         juce::Result r = juce::Result::ok();
         {
@@ -759,7 +772,8 @@ void ProjectIoCoordinator::saveProjectThen(std::function<void(bool)> onDone)
                           midiEditorWinBounds,
                           midiEditorWorkspace,
                           trackRowHeights,
-                          mixerWindow)
+                          mixerWindow,
+                          placementGroups)
                     : failedCaptureWindowResult();
         }
         if (!r.wasOk())
@@ -2188,6 +2202,12 @@ void ProjectIoCoordinator::loadJob_runNextUnit()
             writeLastOperationBreadcrumb("project load end ok: " + f.getFullPathName());
             // Stability C3: verify runtime invariants right after the load completed.
             (void) stability_invariants::runRegisteredStabilityInvariantsCheck("project-load-end");
+            // Window placement groups: choose the active group and route its placement through the
+            // restores below (they fit the windows to the screens present; the group keeps its values).
+            if (callbacks_.selectWindowPlacementGroupForLoadedProject != nullptr)
+            {
+                callbacks_.selectWindowPlacementGroupForLoadedProject(j.parsed);
+            }
             // Always invoked (even without saved bounds) so the MIDI editor bounds memo is seeded or
             // cleared per project; the callee no-ops per window when the project has no bounds.
             if (callbacks_.applyMainWindowBoundsFromLoadedProject != nullptr)
@@ -2731,6 +2751,12 @@ juce::Result ProjectIoCoordinator::writeAutosaveNow(const juce::String& reason)
     {
         mixerWindow = callbacks_.getMixerWindowForProjectSave();
     }
+    std::optional<std::vector<ProjectFileWindowPlacementGroupV1>> placementGroups;
+    if (callbacks_.getWindowPlacementGroupsForProjectSave != nullptr)
+    {
+        placementGroups = callbacks_.getWindowPlacementGroupsForProjectSave(false);
+    }
+
     juce::Result r = juce::Result::ok();
     {
         // Autosave uses the same bounded capture window as explicit saves: inaudible (gapless
@@ -2752,7 +2778,8 @@ juce::Result ProjectIoCoordinator::writeAutosaveNow(const juce::String& reason)
                       midiEditorWinBounds,
                       midiEditorWorkspace,
                       trackRowHeights,
-                      mixerWindow)
+                      mixerWindow,
+                      placementGroups)
                 : failedCaptureWindowResult();
     }
     session_.setCurrentProjectFile(normalProjectFile);

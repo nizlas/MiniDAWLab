@@ -2528,7 +2528,8 @@ juce::Result Session::saveProjectToFile(Transport& transport,
                                        std::optional<ProjectFileMainWindowBoundsV1> midiEditorWindowBoundsForSave,
                                        std::optional<ProjectFileMidiEditorWorkspaceV1> midiEditorWorkspaceForSave,
                                        std::optional<ProjectFileTrackRowHeightsV1> trackRowHeightsForSave,
-                                       std::optional<ProjectFileMixerWindowV1> mixerWindowForSave)
+                                       std::optional<ProjectFileMixerWindowV1> mixerWindowForSave,
+                                       std::optional<std::vector<ProjectFileWindowPlacementGroupV1>> windowPlacementGroupsForSave)
 {
     const std::shared_ptr<const SessionSnapshot> s = loadSessionSnapshotForAudioThread();
     if (s == nullptr)
@@ -2597,6 +2598,10 @@ juce::Result Session::saveProjectToFile(Transport& transport,
     {
         out.hasMixerWindow = true;
         out.mixerWindow = *mixerWindowForSave;
+    }
+    if (windowPlacementGroupsForSave.has_value())
+    {
+        out.windowPlacementGroups = *windowPlacementGroupsForSave;
     }
     // Visual track groups (v27): persist only groups that are displayable right now (≥2 existing
     // members, contiguous), with members filtered to the saved snapshot in session order — stale

@@ -9,6 +9,7 @@
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include "plugins/ExperimentalInstrumentHost.h"
+#include "ui/WindowScreenFit.h"
 
 #include "diagnostics/AudioThreadProfiler.h"
 #include "diagnostics/ProjectLoadDiagnosticLog.h"
@@ -1582,6 +1583,7 @@ namespace
                 const int th = juce::jmax(120, c->getHeight());
                 centreWithSize(tw + 20, th + 20);
             }
+            (void) window_screen_fit::fitWindowInPlace(*this, "instrument editor " + getName());
             setVisible(true);
         }
 

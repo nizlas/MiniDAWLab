@@ -29,6 +29,7 @@
 #include "ui/CollapsibleSideStrip.h"
 #include "ui/EditToolIconStrip.h"
 #include "ui/SoloMemoryStrip.h"
+#include "ui/WindowPlacementGroupStrip.h"
 #include "ui/TimelineRulerView.h"
 #include "ui/TimelineViewportModel.h"
 #include "ui/TrackLanesView.h"
@@ -656,6 +657,98 @@ void testToolbarLayoutDropdownNeverOverlaps()
                && toolStrip.getX() >= heightCombo.getRight() + 1,
            "toolbar, wide header column: Solo strip < dropdown < tool group still hold");
 }
+// Window placement groups: right of the Solo memory BUTTONS, before the height dropdown; never
+// overlapping the Solo buttons, the dropdown, the tools or the right-hand labels, with one group or
+// many named groups, at wide and narrow window widths.
+void testToolbarLayoutPlacementGroupStrip()
+{
+    struct DummySideStripHost final : collapsible_side_strip::Host
+    {
+        int width = 0;
+        [[nodiscard]] int getSideStripWidth() const noexcept override { return width; }
+        void setSideStripWidth(const int w) noexcept override { width = w; }
+        [[nodiscard]] int getSideStripMaxWidth() const noexcept override { return 400; }
+        [[nodiscard]] int getSideStripDefaultWidth() const noexcept override { return 260; }
+        void sideStripLayoutChanged() override {}
+    };
+
+    LanesFixture f;
+    UiPlayheadClock clock;
+    TimelineRulerView ruler(f.session, f.transport, f.deviceManager, f.viewport, clock);
+    juce::Component owner;
+    juce::Component inspector;
+    juce::MenuBarComponent menuBar;
+    juce::TextButton plusButton;
+    EditToolIconStrip toolStrip;
+    juce::Label bpmLabel;
+    juce::TextEditor bpmEditor;
+    juce::ComboBox timeSigCombo, formatCombo, snapResCombo;
+    juce::ToggleButton snapToggle;
+    juce::TextButton followToggle;
+    juce::Label countInLabel, keyDiagLabel;
+    DummySideStripHost host;
+    collapsible_side_strip::ResizeSplitter splitter(host);
+    collapsible_side_strip::CollapsedKnob knob(host);
+    SoloMemoryStrip soloStrip;
+    juce::ComboBox heightCombo;
+    WindowPlacementGroupStrip groupStrip;
+    std::vector<WindowPlacementGroupStrip::Item> groups { { 1, {}, true } };
+    groupStrip.itemsProvider = [&groups] { return groups; };
+    int inspectorWidth = 200;
+
+    const auto layoutAt = [&](const int w, const int h) {
+        owner.setSize(w, h);
+        mini_daw_app_transport::applyTransportControlsLayout(mini_daw_app_transport::TransportLayoutRefs{
+            owner, ruler, *f.lanes, inspector, menuBar, plusButton, toolStrip, bpmLabel, bpmEditor,
+            timeSigCombo, formatCombo, snapToggle, snapResCombo, followToggle, countInLabel,
+            keyDiagLabel, nullptr, inspectorWidth, splitter, knob, nullptr, nullptr, &soloStrip,
+            &heightCombo, &groupStrip });
+    };
+
+    const auto soloButtonsRight = [&soloStrip] {
+        return soloStrip.getX() + juce::jmin(soloStrip.getWidth(), SoloMemoryStrip::kPreferredWidthPx);
+    };
+    const auto cellsInside = [&groupStrip] {
+        for (const auto& c : groupStrip.currentLayout().cells)
+        {
+            if (!groupStrip.getLocalBounds().contains(c.bounds))
+            {
+                return false;
+            }
+        }
+        return true;
+    };
+    for (const bool many : { false, true })
+    {
+        if (many)
+        {
+            groups.clear();
+            for (int n = 1; n <= 8; ++n)
+            {
+                groups.push_back({ n, "Layout " + juce::String(n), n == 3 });
+            }
+        }
+        for (const int width : { 1600, 1100, 900 })
+        {
+            layoutAt(width, 700);
+            const juce::String who = "placement groups (" + juce::String(many ? "8 named" : "1") + ") @ "
+                                     + juce::String(width) + " px";
+            expect(groupStrip.isVisible() && groupStrip.getX() >= soloButtonsRight() + 1,
+                   who + ": strip starts right of the Solo memory buttons");
+            expect(heightCombo.getX() >= groupStrip.getRight() + 1 && toolStrip.getX() >= heightCombo.getRight() + 1,
+                   who + ": Solo < groups < dropdown < tools (no overlap)");
+            expect(!groupStrip.getBounds().intersects(followToggle.getBounds())
+                       && !groupStrip.getBounds().intersects(countInLabel.getBounds()),
+                   who + ": strip never reaches the right-hand Follow / count-in controls");
+            expect(cellsInside() && !groupStrip.currentLayout().cells.empty(), who + ": every button lies inside the strip");
+        }
+    }
+    // At 900 px with 8 named groups the strip has degraded (names dropped or compact form).
+    layoutAt(900, 700);
+    const auto narrow = groupStrip.currentLayout();
+    expect(!narrow.names, "placement groups @ 900 px: names give way before the strip overlaps anything");
+}
+
 } // namespace
 
 int main()
@@ -671,6 +764,7 @@ int main()
     testProjectPersistenceRoundTrip();
     testOlderProjectsAndMalformedValues();
     testToolbarLayoutDropdownNeverOverlaps();
+    testToolbarLayoutPlacementGroupStrip();
 
     std::printf("\n%d checks, %d failure(s)\n", checks, failures);
     return failures == 0 ? 0 : 1;
@@ -698,4 +792,37 @@ juce::String InstrumentTrackController::getLaneHeaderSubtitle() const
 {
     jassertfalse;
     return {};
+}
+
+// TrackLanesView's arrangement MIDI gestures reference these; this harness has no instrument
+// rows, so they are never executed (link seams only).
+#include "app/InstrumentRuntimeCoordinator.h"
+#include "app/InstrumentTimelineRowCoordinator.h"
+
+InstrumentMidiClip* InstrumentTrackController::getClipById(InstrumentMidiClipId) noexcept
+{
+    jassertfalse;
+    return nullptr;
+}
+void InstrumentTrackController::replaceInstrumentMidiClipSelectionOrdered(std::vector<InstrumentMidiClipId>) noexcept
+{
+    jassertfalse;
+}
+InstrumentTrackController* InstrumentRuntimeCoordinator::getMidiClipControllerForTrack(TrackId) const noexcept
+{
+    jassertfalse;
+    return nullptr;
+}
+void InstrumentRuntimeCoordinator::forEachInstrumentController(const std::function<void(TrackId, InstrumentTrackController&)>&)
+{
+    jassertfalse;
+}
+void InstrumentTimelineRowCoordinator::collectVisibleMidiEventRects(std::vector<VisibleMidiEventRect>&) const
+{
+    jassertfalse;
+}
+void InstrumentTimelineRowCoordinator::setArrangementGroupMidiGhosts(
+    const std::vector<std::pair<TrackId, std::vector<std::pair<std::int64_t, std::int64_t>>>>&) noexcept
+{
+    jassertfalse;
 }

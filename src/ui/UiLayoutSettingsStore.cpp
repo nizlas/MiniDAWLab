@@ -10,6 +10,8 @@ namespace
     constexpr const char* kMixerWindowTag = "MIXER_WINDOW";
     constexpr const char* kMixerSectionsTag = "MIXER_SECTIONS";
     constexpr const char* kMixerSectionHeightsTag = "MIXER_SECTION_HEIGHTS";
+    constexpr const char* kPlacementGroupTag = "WINDOW_PLACEMENT_GROUP";
+    constexpr int kPlacementGroupNumberLimit = 1000000;
     constexpr int kMixerBoundsLimitPx = 20000;
     constexpr int kMixerSectionHeightLimitPx = 5000;
 
@@ -48,6 +50,7 @@ void UiLayoutSettingsStore::loadFromFile()
     mixerWindowBounds_.reset();
     mixerSectionShown_.clear();
     mixerSectionHeightPx_.clear();
+    preferredWindowPlacementGroup_.reset();
     if (!persistenceFile_.existsAsFile())
     {
         return;
@@ -119,6 +122,18 @@ void UiLayoutSettingsStore::loadFromFile()
             }
         }
     }
+    if (const juce::XmlElement* pg = xml->getChildByName(juce::StringRef(kPlacementGroupTag)))
+    {
+        const auto n = strictIntAttribute(*pg, "preferred");
+        if (n && *n >= 1 && *n <= kPlacementGroupNumberLimit)
+        {
+            preferredWindowPlacementGroup_ = *n;
+        }
+        else
+        {
+            juce::Logger::writeToLog("[UiLayout] ignoring invalid preferred window placement group");
+        }
+    }
 }
 
 void UiLayoutSettingsStore::setTrackHeaderColumnWidthPx(const int widthPx) noexcept
@@ -173,6 +188,14 @@ void UiLayoutSettingsStore::setMixerSectionHeightPx(const juce::String& key, con
     }
 }
 
+void UiLayoutSettingsStore::setPreferredWindowPlacementGroup(const int number) noexcept
+{
+    if (number >= 1 && number <= kPlacementGroupNumberLimit)
+    {
+        preferredWindowPlacementGroup_ = number;
+    }
+}
+
 void UiLayoutSettingsStore::save()
 {
     juce::XmlElement root(kRootTag);
@@ -205,6 +228,11 @@ void UiLayoutSettingsStore::save()
         {
             mh->setAttribute(key, px);
         }
+    }
+    if (preferredWindowPlacementGroup_.has_value())
+    {
+        auto* pg = root.createNewChildElement(kPlacementGroupTag);
+        pg->setAttribute("preferred", *preferredWindowPlacementGroup_);
     }
     const juce::File parent = persistenceFile_.getParentDirectory();
     if (!parent.isDirectory() && !parent.createDirectory())

@@ -5,6 +5,7 @@
 #include "ui/InspectorView.h"
 #include "ui/PlayheadOverlay.h"
 #include "ui/SoloMemoryStrip.h"
+#include "ui/WindowPlacementGroupStrip.h"
 #include "ui/TimelineRulerView.h"
 #include "ui/TrackHeaderView.h"
 #include "ui/TrackLanesView.h"
@@ -83,6 +84,26 @@ void mini_daw_app_transport::applyTransportControlsLayout(const TransportLayoutR
         // Never under the solo-memory strip: clamp the tool strip's left edge past it.
         int minX = soloMemStripBounds.isEmpty() ? fullToolbarRow.getX()
                                                 : (soloMemStripBounds.getRight() + 8);
+        // Window placement groups: right after the Solo memory buttons. Width = what the strip
+        // wants, limited to what leaves the dropdown, tools and right-hand clusters in the row
+        // (never below its compact form); everything after it starts past it.
+        if (r.windowPlacementGroupStrip != nullptr)
+        {
+            constexpr int kGroupStripGapPx = 8;
+            constexpr int kRowHeightComboSlotPx = 92 + 8;
+            const int soloButtonsRight = soloMemStripBounds.isEmpty()
+                                             ? fullToolbarRow.getX()
+                                             : soloMemStripBounds.getX()
+                                                   + juce::jmin(soloMemStripBounds.getWidth(), SoloMemoryStrip::kPreferredWidthPx);
+            const int groupX = soloButtonsRight + (soloMemStripBounds.isEmpty() ? 0 : kGroupStripGapPx);
+            const int budget = fullToolbarRow.getRight() - reservedRight - pw - kRowHeightComboSlotPx - kGroupStripGapPx - groupX;
+            const int groupW = juce::jmin(r.windowPlacementGroupStrip->preferredWidth(),
+                                          juce::jmax(budget, WindowPlacementGroupStrip::minimumWidth()));
+            const juce::Rectangle<int> groupBounds(groupX, fullToolbarRow.getY(), groupW, fullToolbarRow.getHeight());
+            r.windowPlacementGroupStrip->setBounds(groupBounds);
+            r.windowPlacementGroupStrip->setVisible(true);
+            minX = juce::jmax(minX, groupBounds.getRight() + kGroupStripGapPx);
+        }
         // Track-height preset dropdown: directly after the Solo memory strip (before the tool
         // strip), same height; the tool strip's left clamp then starts past it so the two groups
         // can never overlap, including narrow windows / wide header columns.

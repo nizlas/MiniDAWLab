@@ -121,6 +121,15 @@ public:
     /// editor windows.
     void tryRestoreMidiEditorWorkspaceAfterProjectLoad(const ProjectFileV1& projectFile) noexcept;
 
+    /// Window placement group switch (not a project load). `bounds` (when given) replaces the
+    /// remembered bounds and is applied, fitted to the screens, to an existing window. `workspace`
+    /// (when given) says whether the editor is shown and on which event, by stable track / clip ids:
+    /// open on the same event = bounds only (no re-creation, the edit state is kept); open on
+    /// another valid event = reopen there; a missing track / event is skipped (logged, editor left
+    /// as it is); closed = hide the editor like its close button. Never marks the project dirty.
+    void applyWindowPlacementGroup(const ProjectFileMainWindowBoundsV1* bounds,
+                                   const ProjectFileMidiEditorWorkspaceV1* workspace) noexcept;
+
     /// When deleting an instrument lane / track that had the MIDI editor targeted at it.
     void resetWindowAndBookingIfOpenOnTrack(TrackId tid) noexcept;
 
