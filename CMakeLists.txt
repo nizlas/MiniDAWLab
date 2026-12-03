@@ -156,6 +156,7 @@ target_sources(MiniDAWLab PRIVATE
     src/ui/experimental/ExperimentalPianoRollView.cpp
     src/ui/experimental/ExperimentalPianoRollCohort.cpp
     src/ui/experimental/ExperimentalMidiEditorWindow.cpp
+    src/ui/WindowOwnership.cpp
 )
 
 target_compile_definitions(MiniDAWLab
@@ -649,6 +650,7 @@ target_sources(MidiEditorCohortFocusedTests PRIVATE
     src/ui/TimelineRulerView.cpp
     src/ui/TimelineViewportModel.cpp
     src/ui/experimental/ExperimentalMidiEditorWindow.cpp
+    src/ui/WindowOwnership.cpp
     src/ui/experimental/ExperimentalMidiImport.cpp
     src/ui/experimental/ExperimentalMidiPatternPlayer.cpp
     src/ui/experimental/ExperimentalMidiPatternPlayerHostBinding.cpp
@@ -841,6 +843,9 @@ juce_add_console_app(MidiEditorRebindFocusedTests PRODUCT_NAME "MidiEditorRebind
 target_sources(MidiEditorRebindFocusedTests PRIVATE
     tests/selftest/MidiEditorRebindFocusedTestsMain.cpp
     src/app/InsertSilenceCommand.cpp
+    src/app/WindowPlacementGroups.cpp
+    src/app/WindowPlacementGroupsCoordinator.cpp
+    src/ui/UiLayoutSettingsStore.cpp
     src/app/ArrangementEventSelectionCoordinator.cpp
     src/app/ClipPasteboardController.cpp
     src/app/InstrumentMusicalUndoSnapshot.cpp
@@ -900,6 +905,7 @@ target_sources(MidiEditorRebindFocusedTests PRIVATE
     src/ui/TrackHeaderView.cpp
     src/ui/TrackLanesView.cpp
     src/ui/experimental/ExperimentalMidiEditorWindow.cpp
+    src/ui/WindowOwnership.cpp
     src/ui/experimental/ExperimentalMidiImport.cpp
     src/ui/experimental/ExperimentalMidiPatternPlayer.cpp
     src/ui/experimental/ExperimentalMidiPatternPlayerHostBinding.cpp

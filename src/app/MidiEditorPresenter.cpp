@@ -537,6 +537,9 @@ void MidiEditorPresenter::openMidiEditorForInstrumentClips(
     midiEditorWindow_.reset();
     windowHost_ = windowHost;
     midiEditorWindow_ = std::make_unique<ExperimentalMidiEditorWindow>(*windowHost);
+    midiEditorWindow_->setKeepOnTopOwnerProvider(keepOnTopOwnerProvider_);
+    midiEditorWindow_->onKeepOnTopChangedByUser = [this](const bool on) { keepOnTop_ = on; };
+    midiEditorWindow_->setKeepOnTop(keepOnTop_);
     wireMidiEditorForOpenClip(active.trackId, active.clip);
     publishOpenCohortToWindow(nullptr);
     midiEditorWindow_->refreshArrangementSnapMirrorFromSession();
@@ -665,9 +668,30 @@ void MidiEditorPresenter::rememberMidiEditorWindowBoundsIfWindowExists() noexcep
     midiEditorUiStateMemoTrackId_ = midiEditorOpenedForInstrumentTrackId_;
 }
 
+void MidiEditorPresenter::setKeepOnTop(const bool on) noexcept
+{
+    keepOnTop_ = on;
+    if (midiEditorWindow_ != nullptr)
+    {
+        midiEditorWindow_->setKeepOnTop(on);
+    }
+}
+
+void MidiEditorPresenter::setKeepOnTopOwnerProvider(std::function<juce::Component*()> provider)
+{
+    keepOnTopOwnerProvider_ = std::move(provider);
+    if (midiEditorWindow_ != nullptr)
+    {
+        midiEditorWindow_->setKeepOnTopOwnerProvider(keepOnTopOwnerProvider_);
+    }
+}
+
 void MidiEditorPresenter::setMidiEditorWindowBoundsFromLoadedProject(
     const ProjectFileV1& projectFile) noexcept
 {
+    // Keep on top comes with the project / active group even when the editor was closed
+    // (`midiEditorWorkspace.open` false); absent = off. Applied when the editor opens later.
+    setKeepOnTop(projectFile.midiEditorWorkspace.keepOnTop);
     if (projectFile.hasMidiEditorWindowBounds)
     {
         midiEditorWindowBoundsMemo_ = projectFile.midiEditorWindowBounds;
@@ -724,6 +748,7 @@ MidiEditorPresenter::getMidiEditorWorkspaceForProjectSave() noexcept
     ws.topVisibleMidiPitch = midiEditorUiStateMemo_.topVisibleMidiPitch;
     ws.velocityLaneHeight = midiEditorUiStateMemo_.velocityLaneHeight;
     ws.rowLabelMode = midiEditorUiStateMemo_.rowLabelMode;
+    ws.keepOnTop = keepOnTop_;
     return ws;
 }
 
@@ -792,6 +817,11 @@ void MidiEditorPresenter::applyWindowPlacementGroup(const ProjectFileMainWindowB
     if (bounds != nullptr)
     {
         midiEditorWindowBoundsMemo_ = *bounds;
+    }
+    if (workspace != nullptr)
+    {
+        // The target group's Keep on top, whether or not the editor is shown (never opens it).
+        setKeepOnTop(workspace->keepOnTop);
     }
     const auto applyBoundsToExistingWindow = [this, bounds]() noexcept {
         if (bounds != nullptr && midiEditorWindow_ != nullptr)
