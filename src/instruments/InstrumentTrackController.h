@@ -696,6 +696,25 @@ public:
     /// Replace multi-selection in traversal order; active clip is the last element (keyboard/editor focus).
     void replaceInstrumentMidiClipSelectionOrdered(std::vector<InstrumentMidiClipId> orderedIds) noexcept;
 
+    /// Merge events: remove every clip in `ids` and insert `merged` (given a new id) at
+    /// `insertIndexAfterRemoval` in the remaining stack (clamped), so its layer relative to the
+    /// other clips is chosen by the caller. The merged clip becomes the only selected clip.
+    /// Returns the new id, or 0 without mutating when the track is inactive or any id is missing.
+    [[nodiscard]] InstrumentMidiClipId replaceInstrumentMidiClipsWithMergedClip(
+        const std::vector<InstrumentMidiClipId>& ids,
+        InstrumentMidiClip merged,
+        std::size_t insertIndexAfterRemoval) noexcept;
+
+    /// [Message thread, pure] The render bake of one clip stack (bottom → top; null and
+    /// non-positive-length clips are skipped): layering, note segments, CC / pitch-bend streams
+    /// with chase and sustain release. Fills `notes`, `clips`, `ccStreams` and
+    /// `pitchBendStreams` of `outSnap`. `publishRenderSnapshot` uses exactly this, so Merge events
+    /// can compare the bake of a candidate stack with the live one.
+    static void bakeLayeredClipEvents(const std::vector<const InstrumentMidiClip*>& clipsBottomToTop,
+                                      double sampleRate,
+                                      int forcedMidiChannel,
+                                      InstrumentTrackRenderSnapshot& outSnap);
+
     /// Timeline-authoritative clips only (`timelineNotes` non-empty): set visible arrangement bounds without
     /// moving `timelineAnchorSamples`. Supports inward trim (hide notes) and outward trim (empty regions
     /// before the anchor or after the natural pattern end). Note timing stays fixed in session samples.
@@ -911,6 +930,8 @@ private:
     juce::String lastExperimentalPlaybackRoutingRenderFingerprint_;
 
     void publishRenderSnapshot();
+    /// Second half of `publishRenderSnapshot`: diagnostics fingerprint + the atomic publish.
+    void publishBakedRenderSnapshot(std::shared_ptr<InstrumentTrackRenderSnapshot> snap);
     void clearExperimentalInstrumentStateForProjectLoad();
 
     // --- Audio thread only (I3e transport MIDI; `audioThread_*` entry points) ---

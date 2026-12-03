@@ -52,6 +52,8 @@ target_sources(MiniDAWLab PRIVATE
     src/app/MainMenuModel.cpp
     src/app/MainWindow.cpp
     src/app/ClipPasteboardController.cpp
+    src/app/ArrangementEventMerge.cpp
+    src/app/ArrangementMergeCoordinator.cpp
     src/app/SoloCoordinator.cpp
     src/app/UndoRedoCoordinator.cpp
     src/app/AudioClipImportCoordinator.cpp
@@ -928,6 +930,90 @@ if (MSVC)
     target_compile_options(MidiEditorRebindFocusedTests PRIVATE /wd4458)
 endif()
 juce_generate_juce_header(MidiEditorRebindFocusedTests)
+
+# -----------------------------------------------------------------------------
+# EventMergeFocusedTests: "Merge events" through ArrangementMergeCoordinator with the real lanes
+# (right-click), UndoRedoCoordinator, instrument / MIDI controllers and a saved temp project
+# (Audio folder, float WAV, save + reload, a provoked file error). Audio parity through the
+# production strip renderer, MIDI parity through the production render bake. No audio device.
+# -----------------------------------------------------------------------------
+juce_add_console_app(EventMergeFocusedTests PRODUCT_NAME "EventMergeFocusedTests")
+target_sources(EventMergeFocusedTests PRIVATE
+    tests/selftest/EventMergeFocusedTestsMain.cpp
+    src/app/ArrangementEventMerge.cpp
+    src/app/ArrangementMergeCoordinator.cpp
+    src/app/ArrangementEventSelectionCoordinator.cpp
+    src/app/InstrumentMusicalUndoSnapshot.cpp
+    src/app/InstrumentRuntimeCoordinator.cpp
+    src/app/InstrumentTimelineRowCoordinator.cpp
+    src/app/UndoRedoCoordinator.cpp
+    src/audio/LatencySettingsStore.cpp
+    src/diagnostics/DrumNameDiagnosticFileLog.cpp
+    src/diagnostics/ExperimentalPlaybackRoutingLog.cpp
+    src/diagnostics/PlaybackUiLoadLog.cpp
+    src/diagnostics/ProjectLoadDiagnosticLog.cpp
+    src/diagnostics/StabilityDiagnosticLog.cpp
+    src/diagnostics/StabilityInvariants.cpp
+    src/diagnostics/UndoDiagnosticFileLog.cpp
+    src/domain/AudioClip.cpp
+    src/domain/AudioMixdownProjectSettings.cpp
+    src/domain/PlacedClip.cpp
+    src/domain/Session.cpp
+    src/domain/SessionHistory.cpp
+    src/domain/SessionRouting.cpp
+    src/domain/SessionSnapshot.cpp
+    src/domain/Track.cpp
+    src/engine/CountInClickOutput.cpp
+    src/engine/InstrumentRenderPool.cpp
+    src/engine/LiveMidiInputBus.cpp
+    src/engine/PlaybackEngine.cpp
+    src/engine/PlaybackMixHelpers.cpp
+    src/engine/ReadAheadRenderer.cpp
+    src/engine/RecorderService.cpp
+    src/engine/RoutingPlanBuilder.cpp
+    src/engine/SoloMuteView.cpp
+    src/instruments/InstrumentTrackController.cpp
+    src/io/AudioFileLoader.cpp
+    src/io/AudioWaveformCache.cpp
+    src/io/MonoWavFileWriter.cpp
+    src/io/ProjectAudioImport.cpp
+    src/io/ProjectFile.cpp
+    src/plugins/ExperimentalInstrumentHost.cpp
+    src/plugins/InstrumentCatalog.cpp
+    src/plugins/PluginDiscovery.cpp
+    src/plugins/PluginEditorWindows.cpp
+    src/plugins/PluginInsertHost.cpp
+    src/plugins/isolation/IsolatedInsertHosting.cpp
+    src/plugins/Vst3ChildProcessScan.cpp
+    src/transport/Transport.cpp
+    src/ui/ClipWaveformView.cpp
+    src/ui/ForbiddenCursor.cpp
+    src/ui/InspectorPanControl.cpp
+    src/ui/InspectorView.cpp
+    src/ui/TimelineLocatorPainter.cpp
+    src/ui/UiPlayheadClock.cpp
+    src/ui/TimelineRulerView.cpp
+    src/ui/TimelineViewportModel.cpp
+    src/ui/TrackHeaderView.cpp
+    src/ui/TrackLanesView.cpp
+    src/ui/experimental/ExperimentalMidiPatternPlayer.cpp)
+target_include_directories(EventMergeFocusedTests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(EventMergeFocusedTests PRIVATE
+    JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1
+    JUCE_USE_MP3AUDIOFORMAT=1)
+target_link_libraries(EventMergeFocusedTests PRIVATE
+    juce::juce_audio_utils
+    juce::juce_audio_processors
+    juce::juce_audio_formats
+    juce::juce_audio_devices
+    juce::juce_cryptography
+    juce::juce_gui_extra
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags)
+if (MSVC)
+    target_compile_options(EventMergeFocusedTests PRIVATE /wd4458)
+endif()
+juce_generate_juce_header(EventMergeFocusedTests)
 
 # -----------------------------------------------------------------------------
 # ExportLevelFocusedTests: export level / click diagnosis + level-meter regression. `--analyze <dir>`

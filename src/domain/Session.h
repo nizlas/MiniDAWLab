@@ -242,6 +242,14 @@ public:
     [[nodiscard]] AudioClipPasteResult tryPasteAudioClipsTogether(
         const std::vector<AudioClipPastePlacement>& placements) noexcept;
 
+    /// [Message thread] Merge events: remove every listed placement and add `placement` as the
+    /// newest event, on ONE snapshot publish (the audio thread never sees a block with neither).
+    /// Returns the new placement id, or `kInvalidPlacedClipId` without publishing when a listed
+    /// placement is missing, the list is empty, or the placement is invalid.
+    [[nodiscard]] PlacedClipId tryReplacePlacedClipsWithPlacement(
+        const std::vector<std::pair<TrackId, PlacedClipId>>& removed,
+        const AudioClipPastePlacement& placement) noexcept;
+
     // [Message thread] Non-destructive right-edge **trim** (shorter or longer `visible` window in
     // [0, material) on the `PlacedClip` only; PCM unchanged). One snapshot publish; no lane reorder.
     void setClipRightEdgeVisibleLength(PlacedClipId id, std::int64_t newVisibleLengthSamples) noexcept;

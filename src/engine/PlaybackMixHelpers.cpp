@@ -391,9 +391,12 @@ namespace
         }
     }
 
+} // namespace
+
     /// Event gain × linear fade on both scratch channels. Unity (0 dB, no fades) returns
     /// without touching the buffer. A constant run is one vector multiply; a fade is per sample.
-    /// No allocation. Same factor on L and R.
+    /// No allocation. Same factor on L and R. Declared in the header so Merge events renders the
+    /// event amplitude with exactly this arithmetic.
     void applyEventAmplitudeToStereo(float* scratchL,
                                      float* scratchR,
                                      const int run,
@@ -429,6 +432,9 @@ namespace
             scratchR[i] *= a;
         }
     }
+
+namespace
+{
 
     /// Dry path when the run crosses a fade (and, if asked, a pre-gain ramp). Event gain,
     /// the fade, pre-gain, fader and pan are each applied once. The pre-gain step matches

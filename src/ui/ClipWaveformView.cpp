@@ -1250,6 +1250,28 @@ void ClipWaveformView::mouseDown(const juce::MouseEvent& e)
                     snap, tIdx, e.position, b, eventTrackY, visStart, spp)
               : hitPlacedInLaneAtPixels(
                     snap, tIdx, e.position, b, eventTrackY, visStart, spp, currentEventDetail());
+    if (e.mods.isPopupMenu() && ph.kind != LanePixelHitKind::None)
+    {
+        // Right-click on an event: a selection that already contains it is kept (so a
+        // multi-selection can be merged); otherwise the event becomes the only selection. Then
+        // the arrangement event menu. Never starts a move, trim, fade or split.
+        if (!isPlacedClipSelected(ph.id))
+        {
+            exclusiveLaneFocus();
+            selectedPlacedId_ = ph.id;
+            publishPlacedClipSelectionToLaneHost();
+        }
+        pointerLaneMode_ = PointerLaneMode::None;
+        mouseDownPlacedId_.reset();
+        dragMovementBeyondThreshold_ = false;
+        trimPlacedId_.reset();
+        repaint();
+        if (auto* lanes = dynamic_cast<TrackLanesView*>(getParentComponent()))
+        {
+            lanes->requestArrangementEventContextMenu();
+        }
+        return;
+    }
     if (ph.kind == LanePixelHitKind::FadeIn || ph.kind == LanePixelHitKind::FadeOut
         || ph.kind == LanePixelHitKind::EventGain)
     {

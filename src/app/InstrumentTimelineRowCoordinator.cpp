@@ -646,6 +646,30 @@ private:
         const bool midiMoveBlocked = owner_.trackLanes_.isInstrumentMidiClipMoveBlocked();
         const auto laneContent = getLaneContentBounds();
 
+        if (e.mods.isPopupMenu())
+        {
+            if (auto* clip = hitTestClipAtEvent(e.position))
+            {
+                // Right-click on a MIDI event: a selection that already contains it is kept (so a
+                // multi-selection can be merged); otherwise it becomes the only selection. Then
+                // the arrangement event menu. Never starts a move, trim or split.
+                if (!ac->isClipSelected(clip->id))
+                {
+                    if (owner_.callbacks_.clearAudioAndOtherInstrumentSelectionsForMidiTrack != nullptr)
+                    {
+                        owner_.callbacks_.clearAudioAndOtherInstrumentSelectionsForMidiTrack(laneTimelineTrackId_);
+                    }
+                    ac->setSelectedClipIdsExclusive(clip->id);
+                }
+                repaint();
+                if (auto* lanes = dynamic_cast<TrackLanesView*>(getParentComponent()))
+                {
+                    lanes->requestArrangementEventContextMenu();
+                }
+                return;
+            }
+        }
+
         if (auto* lanesForTool = dynamic_cast<TrackLanesView*>(getParentComponent());
             lanesForTool != nullptr && lanesForTool->activeEditTool() == EditTool::Split)
         {
