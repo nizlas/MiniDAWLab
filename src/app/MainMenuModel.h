@@ -21,6 +21,10 @@ struct MainMenuActions
     std::function<void()> toggleMixerWindow;
     /// Whether the mixer window is visible right now (ticks the menu item).
     std::function<bool()> isMixerWindowVisible;
+    /// Edit > Insert silence...: opens the dialog, suggesting the bar the playhead is in.
+    std::function<void()> insertSilence;
+    /// "" when Insert silence is available; otherwise the reason (item disabled, reason shown).
+    std::function<juce::String()> insertSilenceUnavailableReason;
 };
 
 enum class MainMenuCommandId : int
@@ -33,9 +37,10 @@ enum class MainMenuCommandId : int
     AudioSettings = 10,
     HelpRoot = 20,
     WindowMixer = 30,
+    EditInsertSilence = 40,
 };
 
-/// Standard top-level menu bar (File / Audio / Window / Help) for the main transport shell.
+/// Standard top-level menu bar (File / Edit / Audio / Window / Help) for the main transport shell.
 class MainMenuModel final : public juce::MenuBarModel
 {
 public:

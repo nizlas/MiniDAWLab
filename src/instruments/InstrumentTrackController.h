@@ -19,6 +19,7 @@
 //
 // =============================================================================
 
+#include "domain/InsertSilence.h"
 #include "instruments/MidiLayeredRenderBake.h"
 #include "io/ProjectFile.h"
 #include "io/ProxyMetadataCheckpoint.h"
@@ -712,6 +713,25 @@ public:
     /// exactly on it. Playback is unchanged. Same controller, so the track's instrument and MIDI
     /// channel are untouched.
     [[nodiscard]] bool splitInstrumentMidiClip(InstrumentMidiClipId id, std::int64_t splitSamples) noexcept;
+
+    /// Insert silence (`domain/InsertSilence.h`): every clip of this source is mapped through the
+    /// plan in one pass, layer order kept, one render publish. A clip whose window ends at or
+    /// before P is untouched. One that starts at or after P moves by L (window, anchor and the
+    /// editor viewport; ticks are relative to the anchor, so nothing moves twice). One whose window
+    /// crosses P is split there, unlike the scissors' right half the new right clip moves by L:
+    ///  * the left clip keeps its id, anchor and every note whose note-on lies before P; a note
+    ///    running across P ends at P (the scissors' rounding);
+    ///  * the right clip (new id, placed directly above the left one in the stack, unselected)
+    ///    keeps the notes from P on, and a note that was sounding across P resumes as a NEW note at
+    ///    P + L with the remaining length, same pitch, velocity, off-velocity and channel;
+    ///  * CC and pitch bend are divided like the scissors (one neighbour across the cut), so the
+    ///    right clip restates the controller values at its start; the bake's pedal-up at a clip's
+    ///    own end releases a sustain still held at P, and nothing is created inside [P, P + L).
+    /// Notes outside a clip's window stay outside it. Returns false (nothing changed) when this
+    /// source is not active or a position would pass `insert_silence::kMaxTimelineSample`.
+    [[nodiscard]] bool applyInsertSilence(const insert_silence::Plan& plan) noexcept;
+    /// Latest window end of any clip (0 when none), for validating an insertion before it starts.
+    [[nodiscard]] std::int64_t latestClipEndSamples() const noexcept;
 
     /// Effective delta after clamping the current selection so every clip stays at or past sample 0.
     [[nodiscard]] std::int64_t clampInstrumentMidiClipMoveDeltaForCurrentSelection(

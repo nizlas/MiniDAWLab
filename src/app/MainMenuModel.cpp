@@ -10,7 +10,7 @@ MainMenuModel::MainMenuModel(MainMenuActions actions)
 
 juce::StringArray MainMenuModel::getMenuBarNames()
 {
-    return { "File", "Audio", "Window", "Help" };
+    return { "File", "Edit", "Audio", "Window", "Help" };
 }
 
 juce::PopupMenu MainMenuModel::getMenuForIndex(const int topLevelMenuIndex,
@@ -34,10 +34,23 @@ juce::PopupMenu MainMenuModel::getMenuForIndex(const int topLevelMenuIndex,
     }
     case 1: {
         juce::PopupMenu m;
-        m.addItem(static_cast<int>(MainMenuCommandId::AudioSettings), "Audio Settings...");
+        const juce::String reason = actions_.insertSilenceUnavailableReason != nullptr
+                                        ? actions_.insertSilenceUnavailableReason()
+                                        : juce::String();
+        m.addItem(static_cast<int>(MainMenuCommandId::EditInsertSilence), "Insert silence...",
+                  actions_.insertSilence != nullptr && reason.isEmpty());
+        if (reason.isNotEmpty())
+        {
+            m.addItem(-1, reason, false);
+        }
         return m;
     }
     case 2: {
+        juce::PopupMenu m;
+        m.addItem(static_cast<int>(MainMenuCommandId::AudioSettings), "Audio Settings...");
+        return m;
+    }
+    case 3: {
         juce::PopupMenu m;
         juce::PopupMenu::Item mixer(juce::String("Mixer"));
         mixer.itemID = static_cast<int>(MainMenuCommandId::WindowMixer);
@@ -47,7 +60,7 @@ juce::PopupMenu MainMenuModel::getMenuForIndex(const int topLevelMenuIndex,
         m.addItem(mixer);
         return m;
     }
-    case 3: {
+    case 4: {
         juce::PopupMenu m;
         m.addItem(static_cast<int>(MainMenuCommandId::HelpRoot), "Help...");
         return m;
@@ -103,6 +116,12 @@ void MainMenuModel::menuItemSelected(const int menuItemID, const int topLevelMen
         if (actions_.openHelp != nullptr)
         {
             actions_.openHelp();
+        }
+        return;
+    case static_cast<int>(MainMenuCommandId::EditInsertSilence):
+        if (actions_.insertSilence != nullptr)
+        {
+            actions_.insertSilence();
         }
         return;
     case static_cast<int>(MainMenuCommandId::WindowMixer):

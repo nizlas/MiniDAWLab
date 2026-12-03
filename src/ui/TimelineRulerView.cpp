@@ -337,8 +337,62 @@ void TimelineRulerView::tryToggleCycleEnabled() noexcept
     repaint();
 }
 
+std::optional<std::int64_t> TimelineRulerView::sampleAtLocalX(const float x) const noexcept
+{
+    const float w = (float)getWidth();
+    const double spp = timelineViewport_.getSamplesPerPixel();
+    if (w <= 0.0f || spp <= 0.0)
+    {
+        return std::nullopt;
+    }
+    return xToSessionSampleClamped(x, w, timelineViewport_.getVisibleStartSamples(), spp);
+}
+
+juce::PopupMenu TimelineRulerView::buildContextMenu(const float x)
+{
+    juce::PopupMenu menu;
+    const juce::String reason = insertSilenceUnavailableReason != nullptr ? insertSilenceUnavailableReason() : juce::String();
+    const bool available = reason.isEmpty() && onInsertSilenceRequested != nullptr && sampleAtLocalX(x).has_value();
+    menu.addItem(kInsertSilenceMenuItemId, "Insert silence...", available);
+    if (reason.isNotEmpty())
+    {
+        // Disabled items cannot carry a tooltip here, so the reason is a second, inactive line.
+        menu.addItem(-1, reason, false);
+    }
+    return menu;
+}
+
+void TimelineRulerView::setInsertSilenceMarker(const std::optional<std::int64_t> sample)
+{
+    if (insertSilenceMarker_ != sample)
+    {
+        insertSilenceMarker_ = sample;
+        repaint();
+    }
+}
+
 void TimelineRulerView::mouseDown(const juce::MouseEvent& e)
 {
+    popupClickInProgress_ = e.mods.isPopupMenu();
+    if (popupClickInProgress_)
+    {
+        // Right-click: context menu only. No seek, no cycle toggle, no locator, no selection change.
+        const std::optional<std::int64_t> sample = sampleAtLocalX(e.position.x);
+        const juce::Component::SafePointer<TimelineRulerView> safe(this);
+        buildContextMenu(e.position.x)
+            .showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(),
+                           [safe, sample](const int result) {
+                               if (safe == nullptr || result != kInsertSilenceMenuItemId || !sample.has_value())
+                               {
+                                   return;
+                               }
+                               if (safe->onInsertSilenceRequested != nullptr)
+                               {
+                                   safe->onInsertSilenceRequested(*sample);
+                               }
+                           });
+        return;
+    }
     const float h = (float)getHeight();
     const bool upperHalf = h > 0.0f && e.position.y < h * 0.5f;
 
@@ -362,6 +416,10 @@ void TimelineRulerView::mouseDown(const juce::MouseEvent& e)
 
 void TimelineRulerView::mouseDrag(const juce::MouseEvent& e)
 {
+    if (popupClickInProgress_ || e.mods.isPopupMenu())
+    {
+        return;
+    }
     const float h = (float)getHeight();
     const bool lowerHalf = h > 0.0f && e.position.y >= h * 0.5f;
 
@@ -382,6 +440,7 @@ void TimelineRulerView::mouseDrag(const juce::MouseEvent& e)
 void TimelineRulerView::mouseUp(const juce::MouseEvent& e)
 {
     juce::ignoreUnused(e);
+    popupClickInProgress_ = false;
 }
 
 void TimelineRulerView::paint(juce::Graphics& g)
@@ -504,6 +563,24 @@ void TimelineRulerView::paint(juce::Graphics& g)
             locR,
             cullLabelStart,
             cullLabelEnd);
+    }
+
+    // Insert silence preview: where the new bars will start (display only, while the dialog is up).
+    if (insertSilenceMarker_.has_value())
+    {
+        const double spp = timelineViewport_.getSamplesPerPixel();
+        if (spp > 0.0)
+        {
+            const float x = sessionSampleToLocalX(*insertSilenceMarker_, 0.0f, timelineViewport_.getVisibleStartSamples(), spp);
+            if (x >= bounds.getX() - 2.0f && x <= bounds.getRight() + 2.0f)
+            {
+                g.setColour(juce::Colour(0xffe0a030));
+                g.fillRect(juce::Rectangle<float>(x - 1.0f, bounds.getY(), 3.0f, bounds.getHeight()));
+                juce::Path p;
+                p.addTriangle(x - 6.0f, bounds.getY(), x + 6.0f, bounds.getY(), x, bounds.getY() + 8.0f);
+                g.fillPath(p);
+            }
+        }
     }
 
     // No playhead marker here: `PlayheadOverlay` covers the ruler band and draws the marker

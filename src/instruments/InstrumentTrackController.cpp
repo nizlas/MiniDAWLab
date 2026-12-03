@@ -2782,6 +2782,171 @@ bool InstrumentTrackController::splitInstrumentMidiClip(const InstrumentMidiClip
     return true;
 }
 
+std::int64_t InstrumentTrackController::latestClipEndSamples() const noexcept
+{
+    std::int64_t latest = 0;
+    for (const auto& cp : clips_)
+    {
+        if (cp == nullptr)
+        {
+            continue;
+        }
+        const InstrumentMidiClip& c = *cp;
+        latest = juce::jmax(latest, c.startSamples + juce::jmax<std::int64_t>(0, c.lengthSamples),
+                            c.timelineAnchorSamples, c.midiRollVisibleStartSamples);
+    }
+    return latest;
+}
+
+bool InstrumentTrackController::applyInsertSilence(const insert_silence::Plan& plan) noexcept
+{
+    if (!trackActive_ || plan.lengthSamples <= 0 || plan.positionSamples < 0)
+    {
+        return false;
+    }
+    if (insert_silence::overflowsAfterInsert(latestClipEndSamples(), plan))
+    {
+        return false;
+    }
+    const std::int64_t P = plan.positionSamples;
+    const std::int64_t shift = plan.lengthSamples;
+    double sr = timelineSampleRate_;
+    if (sr <= 0.0 || !std::isfinite(sr))
+    {
+        sr = 48000.0;
+    }
+
+    std::vector<std::unique_ptr<InstrumentMidiClip>> next;
+    next.reserve(clips_.size() + 2);
+    bool changed = false;
+    // Existing clips are changed IN PLACE (same objects, same addresses): an open MIDI editor and
+    // the roll hold pointers to them. Only the right part of a split is a new object.
+    for (auto& cp : clips_)
+    {
+        if (cp == nullptr)
+        {
+            continue;
+        }
+        InstrumentMidiClip& clip = *cp;
+        const std::int64_t S = clip.startSamples;
+        const std::int64_t E = S + clip.lengthSamples;
+        if (E <= P)
+        {
+            // Window entirely before the insert position: untouched (notes hidden after its end
+            // stay hidden; the window does not move).
+            next.push_back(std::move(cp));
+            continue;
+        }
+        changed = true;
+        if (S >= P)
+        {
+            // Window at or after P: the clip moves as a whole. Note ticks are anchor-relative, so
+            // moving the anchor moves every note, CC and pitch-bend point exactly once.
+            clip.startSamples += shift;
+            clip.timelineAnchorSamples += shift;
+            if (clip.midiRollSamplesPerPixel > 0.0)
+            {
+                // A saved editor viewport follows its clip (unset viewports stay unset).
+                clip.midiRollVisibleStartSamples += shift;
+            }
+            next.push_back(std::move(cp));
+            continue;
+        }
+
+        // Window crosses P: divide the content at P (left stays, right moves by L).
+        const double bpm = clip.pattern.bpm > 0.0 ? clip.pattern.bpm : 120.0;
+        const int tpq = experimentalEffectiveTicksPerQuarter(clip.pattern);
+        const std::int64_t anchor = clip.timelineAnchorSamples;
+        ExperimentalMidiPattern whole = clip.pattern;
+        // The cut assumes time-sorted automation (every editor path keeps it normalized).
+        (void)midi_cc::normalizePoints(whole.ccPoints);
+        (void)midi_pb::normalizePoints(whole.pitchBendPoints);
+        InstrumentMidiClip left = clip;
+        InstrumentMidiClip right = clip;
+        left.pattern.timelineNotes.clear();
+        right.pattern.timelineNotes.clear();
+        // Tick of the cut relative to the anchor, rounded DOWN: a resumed note starting there sits
+        // at or just before the right clip's window start, so the bake restarts it exactly at P + L.
+        const std::int64_t toCutFromAnchor = P - anchor;
+        std::int64_t cutTick = toCutFromAnchor <= 0 ? 0
+                                                    : (std::int64_t)((double)toCutFromAnchor / sr * (bpm / 60.0) * (double)tpq);
+        while (cutTick > 0 && ticksToRelativeSamples(cutTick, bpm, tpq, sr) > toCutFromAnchor)
+        {
+            --cutTick;
+        }
+        while (ticksToRelativeSamples(cutTick + 1, bpm, tpq, sr) <= toCutFromAnchor)
+        {
+            ++cutTick;
+        }
+        for (TimelineMidiNote note : whole.timelineNotes)
+        {
+            const std::int64_t on = absoluteSampleForTimelineNote(anchor, note, whole, sr);
+            if (on >= P)
+            {
+                right.pattern.timelineNotes.push_back(note);
+                continue;
+            }
+            const std::int64_t toCut = P - on;
+            const std::int64_t endTick = note.startTick + note.durationTicks;
+            if (ticksToRelativeSamples(note.durationTicks, bpm, tpq, sr) > toCut)
+            {
+                // Sounding across P: the left part ends at P (scissors rounding) ...
+                TimelineMidiNote head = note;
+                auto ticks = juce::jmax<std::int64_t>(1, (std::int64_t)((double)toCut / sr * (bpm / 60.0) * (double)tpq));
+                while (ticks < note.durationTicks && ticksToRelativeSamples(ticks, bpm, tpq, sr) < toCut)
+                {
+                    ++ticks;
+                }
+                head.durationTicks = juce::jmin(ticks, note.durationTicks);
+                left.pattern.timelineNotes.push_back(head);
+                // ... and the rest resumes as a new note after the gap (same pitch, velocity,
+                // off-velocity and channel; a fresh uid; never selected).
+                if (endTick > cutTick)
+                {
+                    TimelineMidiNote tail = note;
+                    tail.startTick = juce::jmax(cutTick, note.startTick);
+                    tail.durationTicks = endTick - tail.startTick;
+                    tail.uid = 0;
+                    tail.editorSelected = false;
+                    ensureTimelineNoteUid(tail);
+                    right.pattern.timelineNotes.push_back(tail);
+                }
+                continue;
+            }
+            left.pattern.timelineNotes.push_back(note);
+        }
+        divideAutomationAtCut(
+            whole.ccPoints, left.pattern.ccPoints, right.pattern.ccPoints,
+            [](const MidiCcPoint& p) { return (int)p.controller * 17 + (int)p.channel; },
+            [&](const MidiCcPoint& p) { return anchor + ticksToRelativeSamples(p.startTick, bpm, tpq, sr); }, P);
+        divideAutomationAtCut(
+            whole.pitchBendPoints, left.pattern.pitchBendPoints, right.pattern.pitchBendPoints,
+            [](const MidiPitchBendPoint& p) { return (int)p.channel; },
+            [&](const MidiPitchBendPoint& p) { return anchor + ticksToRelativeSamples(p.startTick, bpm, tpq, sr); }, P);
+
+        left.lengthSamples = P - S;
+        right.id = nextClipId_++;
+        right.startSamples = P + shift;
+        right.lengthSamples = E - P;
+        right.timelineAnchorSamples = anchor + shift;
+        if (right.midiRollSamplesPerPixel > 0.0)
+        {
+            right.midiRollVisibleStartSamples += shift;
+        }
+        clip = std::move(left);
+        next.push_back(std::move(cp));
+        next.push_back(std::make_unique<InstrumentMidiClip>(std::move(right))); // directly above the left part: the stack order is kept
+    }
+    clips_ = std::move(next); // every clip was moved into `next`, changed or not
+    if (!changed)
+    {
+        return true;
+    }
+    publishRenderSnapshot();
+    sendChangeMessage();
+    return true;
+}
+
 bool InstrumentTrackController::renameInstrumentMidiClip(const InstrumentMidiClipId id,
                                                          juce::String newName) noexcept
 {

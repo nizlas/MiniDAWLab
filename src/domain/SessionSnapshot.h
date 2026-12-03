@@ -36,6 +36,7 @@
 // See also: `Track`, `PlacedClip`, `Session`, `PlaybackEngine`, `docs/ARCHITECTURE_PRINCIPLES.md`.
 // =============================================================================
 
+#include "domain/InsertSilence.h"
 #include "domain/PlacedClip.h"
 #include "domain/ProjectMusicalTime.h"
 #include "domain/Track.h"
@@ -199,6 +200,18 @@ public:
         std::int64_t splitSampleOnTimeline,
         PlacedClipId leftNewId,
         PlacedClipId rightNewId) noexcept;
+
+    // [Message thread] Insert silence (`domain/InsertSilence.h`): every audio placement on every
+    // track (Off, muted and collapsed rows included) is mapped through the plan. A placement ending
+    // at or before P stays; one starting at or after P moves by L (id, trim, gain, fades kept); one
+    // crossing P is split there: the left part keeps the id, the right part gets `nextNewId++`, is
+    // placed right after the left part in the layer order and continues at the next source sample
+    // after P (same material and window; fades divided as the scissors do, gain copied). Locators at
+    // or after P move by L (an unset right locator stays unset); a stored extent past P grows by L.
+    [[nodiscard]] static std::shared_ptr<const SessionSnapshot> withInsertSilence(
+        const SessionSnapshot& previous,
+        const insert_silence::Plan& plan,
+        PlacedClipId& nextNewId) noexcept;
 
     // [Message thread] Replace one track's `channelFaderGain`; other tracks unchanged. Unknown id: no-op
     // snapshotcopy of `previous` (debug jassert).

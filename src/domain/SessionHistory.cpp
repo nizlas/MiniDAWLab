@@ -130,6 +130,7 @@ std::optional<SessionHistoryRestoreBundle> SessionHistory::popUndo() noexcept
     bundle.trackColourSides = step.trackColourSides;
     bundle.arrangementSelection = step.arrangementSelection;
     bundle.multiTrackDelete = step.multiTrackDelete;
+    bundle.restoresLocators = step.restoresLocators;
     bundle.isRedo = false;
     if constexpr (undo_diagnostic::kUndoDiag)
     {
@@ -164,6 +165,7 @@ std::optional<SessionHistoryRestoreBundle> SessionHistory::popRedo() noexcept
     bundle.trackColourSides = step.trackColourSides;
     bundle.arrangementSelection = step.arrangementSelection;
     bundle.multiTrackDelete = step.multiTrackDelete;
+    bundle.restoresLocators = step.restoresLocators;
     bundle.isRedo = true;
     if constexpr (undo_diagnostic::kUndoDiag)
     {

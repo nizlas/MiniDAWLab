@@ -262,6 +262,13 @@ public:
         PlacedClipId id,
         std::int64_t splitSampleOnTimeline) noexcept;
 
+    // [Message thread] Insert silence on the timeline side (`SessionSnapshot::withInsertSilence`):
+    // every audio placement, the locators and the stored extent, published as ONE snapshot. MIDI
+    // events live in the instrument controllers and are mapped by the caller in the same undo step.
+    // Refused (false, nothing published, no id consumed) when any position would pass
+    // `insert_silence::kMaxTimelineSample`. Does not touch the playhead.
+    [[nodiscard]] bool applyInsertSilence(const insert_silence::Plan& plan) noexcept;
+
     // [Message thread] Reorder the **track list** only. Each track’s clips and name are unchanged.
     // **Does not** change `activeTrackId_` (add-clip target follows the same id in the new row).
     void moveTrack(TrackId movedTrackId, int destIndex) noexcept;

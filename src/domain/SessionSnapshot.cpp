@@ -1361,6 +1361,70 @@ std::shared_ptr<const SessionSnapshot> SessionSnapshot::withClipSplit(
             previous.getLeftLocatorSamples(), previous.getRightLocatorSamples(), previous.getProjectMusicalTime()});
 }
 
+std::shared_ptr<const SessionSnapshot> SessionSnapshot::withInsertSilence(
+    const SessionSnapshot& previous,
+    const insert_silence::Plan& plan,
+    PlacedClipId& nextNewId) noexcept
+{
+    const std::int64_t P = plan.positionSamples;
+    const std::int64_t shift = plan.lengthSamples;
+    std::vector<Track> out;
+    out.reserve((size_t)previous.getNumTracks());
+    for (int ti = 0; ti < previous.getNumTracks(); ++ti)
+    {
+        const Track& t = previous.getTrack(ti);
+        const std::vector<PlacedClip>& oldC = t.getPlacedClips();
+        std::vector<PlacedClip> v;
+        v.reserve(oldC.size() + 2);
+        bool rowChanged = false;
+        for (const PlacedClip& orig : oldC)
+        {
+            const std::int64_t S = orig.getStartSample();
+            const std::int64_t V = orig.getEffectiveLengthSamples();
+            const std::int64_t E = S + V;
+            if (E <= P)
+            {
+                // Entirely before the insert position: untouched.
+                v.push_back(orig);
+                continue;
+            }
+            rowChanged = true;
+            if (S >= P)
+            {
+                // At or after P: the whole event moves; id, trim, window, gain and fades are kept.
+                v.push_back(orig.withStartSampleOnTimeline(S + shift));
+                continue;
+            }
+            // Crosses P: split there. Left part keeps the id and stays; right part is new, moves by
+            // L and continues with the source sample that followed P (left trim + left length).
+            const std::int64_t vLeft = P - S;
+            const std::int64_t vRight = E - P;
+            const std::int64_t trim = orig.getLeftTrimSamples();
+            const event_amplitude::Params srcAmp { orig.getEventGainDb(), orig.getFadeInSamples(),
+                                                   orig.getFadeOutSamples() };
+            const event_amplitude::Params leftAmp = event_amplitude::splitLeft(srcAmp, vLeft);
+            const event_amplitude::Params rightAmp = event_amplitude::splitRight(srcAmp, vRight);
+            const PlacedClipId rightId = nextNewId++;
+            v.push_back(PlacedClip(orig.getId(), orig.getMaterial(), S, trim, vLeft,
+                                   orig.getMaterialWindowStartSamples(), orig.getMaterialWindowEndExclusiveSamples())
+                            .withDisplayName(orig.getDisplayName())
+                            .withEventAmplitude(leftAmp.gainDb, leftAmp.fadeInSamples, leftAmp.fadeOutSamples));
+            v.push_back(PlacedClip(rightId, orig.getMaterial(), P + shift, trim + vLeft, vRight,
+                                   orig.getMaterialWindowStartSamples(), orig.getMaterialWindowEndExclusiveSamples())
+                            .withDisplayName(orig.getDisplayName())
+                            .withEventAmplitude(rightAmp.gainDb, rightAmp.fadeInSamples, rightAmp.fadeOutSamples));
+        }
+        out.push_back(rowChanged ? duplicateTrackWithMovedClips(t, std::move(v)) : duplicateTrackSameClips(t));
+    }
+    const std::int64_t left = insert_silence::mapPosition(previous.getLeftLocatorSamples(), plan);
+    const std::int64_t rightRaw = previous.getRightLocatorSamples();
+    const std::int64_t right = rightRaw == 0 ? 0 : insert_silence::mapPosition(rightRaw, plan);
+    const std::int64_t extent = previous.arrangementExtentSamples_ > P ? previous.arrangementExtentSamples_ + shift
+                                                                        : previous.arrangementExtentSamples_;
+    return std::shared_ptr<const SessionSnapshot>(new SessionSnapshot{
+        std::move(out), extent, left, right, previous.getProjectMusicalTime() });
+}
+
 std::shared_ptr<const SessionSnapshot> SessionSnapshot::withTrackChannelFaderGain(
     const SessionSnapshot& previous,
     const TrackId trackId,

@@ -19,6 +19,8 @@
 #include "app/ClipPasteboardController.h"
 #include "app/MainAppDialogs.h"
 #include "app/MainMenuModel.h"
+#include "app/InsertSilenceCommand.h"
+#include "ui/InsertSilenceDialog.h"
 #include "app/MainWindow.h"
 #include "app/MidiEditorPresenter.h"
 #include "app/PluginHostUiBindings.h"
@@ -1952,6 +1954,67 @@ public:
                 });
         };
 
+        // Insert silence: one production command for the ruler menu, the Edit menu and the tests.
+        {
+            InsertSilenceCommand::Deps d;
+            d.session = &session;
+            d.undo = undoRedoCoordinator_.get();
+            d.clipControllerForTrack = [this](const TrackId tid) {
+                return instrumentRuntimeCoordinator_ != nullptr ? instrumentRuntimeCoordinator_->getMidiClipControllerForTrack(tid)
+                                                                : nullptr;
+            };
+            d.isBlocked = [this] { return trackLanesView.isStructuralTimelineEditBlocked(); };
+            d.sampleRate = [this] {
+                if (juce::AudioIODevice* dev = deviceManager.getCurrentAudioDevice())
+                {
+                    const double r = dev->getCurrentSampleRate();
+                    if (r > 0.0 && std::isfinite(r))
+                    {
+                        return r;
+                    }
+                }
+                return 48000.0; // same fallback as the ruler
+            };
+            d.seekPlayhead = [this](const std::int64_t s) {
+                transport.requestSeek(s);
+                uiPlayheadClock_.reanchorTo(s);
+            };
+            d.currentSelection = [this] {
+                std::vector<ArrangementEventId> ids;
+                trackLanesView.copyArrangementEventSelection(ids);
+                std::vector<ArrangementEventSelectionRef> refs;
+                for (const ArrangementEventId& id : ids)
+                {
+                    ArrangementEventSelectionRef r;
+                    r.kind = id.kind == ArrangementEventKind::MidiClip ? ArrangementEventSelectionKind::MidiClip
+                                                                       : ArrangementEventSelectionKind::AudioClip;
+                    r.trackId = id.trackId;
+                    r.eventId = id.eventId;
+                    refs.push_back(r);
+                }
+                return refs;
+            };
+            d.noteSelectionForUndo = [this](ArrangementSelectionUndoSides sides) {
+                if (undoRedoCoordinator_ != nullptr)
+                {
+                    undoRedoCoordinator_->noteArrangementSelectionForCurrentEdit(std::move(sides));
+                }
+            };
+            d.refreshArrangementUi = [this] {
+                syncViewportFromSession();
+                trackLanesView.syncTracksFromSession();
+                refreshInstrumentUi();
+                rulerView.repaint();
+                trackLanesView.repaint();
+                inspectorView_.refreshFromSession();
+            };
+            insertSilenceCommand_ = std::make_unique<InsertSilenceCommand>(std::move(d));
+            rulerView.onInsertSilenceRequested = [this](const std::int64_t sample) {
+                openInsertSilenceDialog(insertSilenceCommand_->barContaining(sample));
+            };
+            rulerView.insertSilenceUnavailableReason = [this] { return insertSilenceCommand_->unavailableReason(); };
+        }
+
         mainMenuModel_ = std::make_unique<mini_daw_app_menu::MainMenuModel>(mini_daw_app_menu::MainMenuActions{
             [this] {
                 if (projectIoCoordinator_ != nullptr)
@@ -1977,6 +2040,8 @@ public:
             [this] { showHelpMenuPopup(); },
             [this] { invokeToggleMixerWindowFromWindowShortcut(); },
             [this] { return mixerWindow_ != nullptr && mixerWindow_->isVisible(); },
+            [this] { openInsertSilenceDialog(insertSilenceCommand_->barContaining(transport.readPlayheadSamplesForUi())); },
+            [this] { return insertSilenceCommand_->unavailableReason(); },
         });
         menuBar_ = std::make_unique<juce::MenuBarComponent>(mainMenuModel_.get());
         addAndMakeVisible(*menuBar_);
@@ -8666,6 +8731,70 @@ private:
         };
     }
 
+    /// [Message thread] Insert silence dialog, suggesting `suggestedBar` (the bar under a ruler
+    /// right-click, or the playhead's bar from the Edit menu). Nothing changes until Insert; the
+    /// insert position is marked on the ruler while the dialog is open.
+    void openInsertSilenceDialog(const int suggestedBar)
+    {
+        if (insertSilenceCommand_ == nullptr)
+        {
+            return;
+        }
+        if (const juce::String reason = insertSilenceCommand_->unavailableReason(); reason.isNotEmpty())
+        {
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Insert silence", reason);
+            return;
+        }
+        const juce::Component::SafePointer<TransportControlsContent> safe(this);
+        InsertSilenceDialog::Callbacks cb;
+        cb.describe = [](const int bar, const int count) { return InsertSilenceCommand::describe(bar, count); };
+        cb.previewChanged = [safe](const std::optional<int> bar, const int count) {
+            if (safe == nullptr || safe->insertSilenceCommand_ == nullptr)
+            {
+                return;
+            }
+            const auto p = bar.has_value() ? safe->insertSilenceCommand_->plan(*bar, count) : std::nullopt;
+            safe->rulerView.setInsertSilenceMarker(p.has_value() ? std::optional<std::int64_t>(p->positionSamples)
+                                                                 : std::nullopt);
+        };
+        cb.insert = [safe](const int bar, const int count) {
+            if (safe == nullptr || safe->insertSilenceCommand_ == nullptr)
+            {
+                return true;
+            }
+            switch (safe->insertSilenceCommand_->run(bar, count))
+            {
+                case InsertSilenceCommand::Result::inserted:
+                    return true;
+                case InsertSilenceCommand::Result::blocked:
+                    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Insert silence",
+                                                           safe->insertSilenceCommand_->unavailableReason());
+                    return false;
+                case InsertSilenceCommand::Result::tooLong:
+                    juce::AlertWindow::showMessageBoxAsync(
+                        juce::MessageBoxIconType::WarningIcon, "Insert silence",
+                        "The project would become too long. Nothing was changed.");
+                    return false;
+                case InsertSilenceCommand::Result::invalidInput:
+                case InsertSilenceCommand::Result::failed:
+                    break;
+            }
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Insert silence",
+                                                   "Insert silence could not be applied. Nothing was changed.");
+            return false;
+        };
+        cb.closed = [safe] {
+            if (safe != nullptr)
+            {
+                safe->rulerView.setInsertSilenceMarker(std::nullopt);
+            }
+        };
+        InsertSilenceDialog::launch(getTopLevelComponent(), suggestedBar, std::move(cb));
+    }
+
+    /// Production Insert silence command (tests reach it through the same object).
+    [[nodiscard]] InsertSilenceCommand* insertSilenceCommandForTests() noexcept { return insertSilenceCommand_.get(); }
+
     void refreshInstrumentUi()
     {
         instrumentTimelineRowCoordinator_->syncInstrumentTimelineRowAttachmentToSession();
@@ -8939,6 +9068,7 @@ private:
     EditTool currentEditTool_ = EditTool::Pointer;
 
     std::unique_ptr<mini_daw_app_menu::MainMenuModel> mainMenuModel_;
+    std::unique_ptr<InsertSilenceCommand> insertSilenceCommand_;
     std::unique_ptr<juce::MenuBarComponent> menuBar_;
 
     AddTrackCornerGlyphButton addTrackCornerPlusButton_;

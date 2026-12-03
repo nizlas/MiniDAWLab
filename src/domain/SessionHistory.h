@@ -140,6 +140,9 @@ struct SessionHistoryRestoreBundle
     std::optional<ArrangementSelectionUndoSides> arrangementSelection {};
     /// Delete of several tracks: plugin and instrument sides per row.
     std::optional<MultiTrackDeleteUndoSides> multiTrackDelete {};
+    /// True: this step's snapshots carry the locators to restore (Insert silence moves them).
+    /// False (every other step): undo / redo keep the live locators.
+    bool restoresLocators = false;
     /// True: popped from redo stack (apply `pluginSides->after`), false: undo (apply `before`).
     bool isRedo = false;
 };
@@ -188,6 +191,16 @@ public:
         return redo_.empty() ? nullptr : redo_.back().after;
     }
 
+    /// [Message thread] Mark the step just recorded as one whose undo / redo restores the
+    /// locators stored in its snapshots (Insert silence). No-op on an empty stack.
+    void markLatestStepRestoresLocators() noexcept
+    {
+        if (!undo_.empty())
+        {
+            undo_.back().restoresLocators = true;
+        }
+    }
+
     [[nodiscard]] int undoStackSize() const noexcept { return static_cast<int>(undo_.size()); }
     [[nodiscard]] int redoStackSize() const noexcept { return static_cast<int>(redo_.size()); }
 
@@ -205,6 +218,7 @@ private:
         std::optional<TrackColourUndoSides> trackColourSides;
         std::optional<ArrangementSelectionUndoSides> arrangementSelection;
         std::optional<MultiTrackDeleteUndoSides> multiTrackDelete;
+        bool restoresLocators = false;
     };
 
     int maxSteps_;
