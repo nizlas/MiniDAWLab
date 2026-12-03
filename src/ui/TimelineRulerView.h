@@ -39,6 +39,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <limits>
 
 class Transport;
@@ -100,6 +101,22 @@ public:
         std::int64_t visibleStart,
         std::int64_t spanSamples) noexcept;
 
+    // --- Insert silence (right-click menu) ------------------------------------------------------
+    /// Right-click on the ruler opens a menu with "Insert silence..."; choosing it reports the
+    /// unsnapped sample under the click (the owner opens the dialog, suggesting the bar that sample
+    /// lies inside). A right-click never seeks, never toggles cycle and never moves a locator.
+    std::function<void(std::int64_t sampleUnderClick)> onInsertSilenceRequested;
+    /// "" when Insert silence is available; otherwise the reason shown in the menu (item disabled).
+    std::function<juce::String()> insertSilenceUnavailableReason;
+    /// Temporary marker at the insert position while the dialog is open (display only).
+    void setInsertSilenceMarker(std::optional<std::int64_t> sample);
+    [[nodiscard]] std::optional<std::int64_t> insertSilenceMarker() const noexcept { return insertSilenceMarker_; }
+    /// The menu a right-click at local `x` shows (built, not shown; for tests and `mouseDown`).
+    [[nodiscard]] juce::PopupMenu buildContextMenu(float x);
+    /// Session sample under local `x` (unsnapped), or nullopt when the view has no timeline yet.
+    [[nodiscard]] std::optional<std::int64_t> sampleAtLocalX(float x) const noexcept;
+    static constexpr int kInsertSilenceMenuItemId = 1;
+
 private:
     // [Message thread] Low-rate structural watcher: repaints on viewport/locator/tempo/meter/mode
     // changes only — never at playhead cadence.
@@ -110,6 +127,9 @@ private:
     void applyLeftLocatorForLocalX(float x) noexcept;
     void applyRightLocatorForLocalX(float x) noexcept;
     void tryToggleCycleEnabled() noexcept;
+    /// Set by a right-click press so the drag / up of that click do nothing.
+    bool popupClickInProgress_ = false;
+    std::optional<std::int64_t> insertSilenceMarker_;
 
     Session& session_;
     Transport& transport_;

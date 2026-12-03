@@ -14,6 +14,7 @@
 #include "app/InstrumentMusicalUndoSnapshot.h"
 #include "app/InstrumentRuntimeCoordinator.h"
 #include "app/InstrumentTimelineRowCoordinator.h"
+#include "app/InsertSilenceCommand.h"
 #include "app/MidiEditorPresenter.h"
 #include "app/UndoRedoCoordinator.h"
 #include "audio/LatencySettingsStore.h"
@@ -795,6 +796,54 @@ void testPlacementGroupEditor()
     expect(h.ctl(h.trackA).getClips().size() == clipsA && h.ctl(h.trackB).getClips().size() == 1,
            "placement: no event is created or removed by group switches");
 }
+
+// -----------------------------------------------------------------------------
+// Insert silence with the MIDI editor open on an event that crosses the insert position: the
+// editor keeps its (left-part) event object through the command, undo and redo; no stale pointer,
+// no extra cohort member, no ghost of the new right part.
+// -----------------------------------------------------------------------------
+void testInsertSilenceWithEditorOpen()
+{
+    Harness h;
+    constexpr std::int64_t kBar = 96000;
+    const InstrumentMidiClipId a = addBeat(h, h.trackA, 16 * kBar - 48000, "Across"); // [15.5 bars, 16.5 bars)
+    h.presenter->openMidiEditorForInstrumentClip(h.trackA, a);
+    pump(20);
+    auto* r = h.roll();
+    expect(r != nullptr && MidiEditorProductionFlowAccess::activeClip(*r) == h.ctl(h.trackA).getClipById(a),
+           "insert silence: the editor is open on the event across bar 17");
+    InsertSilenceCommand::Deps d;
+    d.session = &h.session;
+    d.undo = h.undo.get();
+    d.clipControllerForTrack = [&h](const TrackId t) { return h.runtime->getMidiClipControllerForTrack(t); };
+    d.isBlocked = [] { return false; };
+    d.sampleRate = [] { return kRate; };
+    d.seekPlayhead = [&h](const std::int64_t s) { h.transport.requestSeek(s); };
+    InsertSilenceCommand cmd(std::move(d));
+    const std::size_t clipsBefore = h.ctl(h.trackA).getClips().size();
+    expect(cmd.run(17, 2) == InsertSilenceCommand::Result::inserted, "insert silence: 2 bars before bar 17 with the editor open");
+    pump(20);
+    r = h.roll();
+    InstrumentMidiClip* left = h.ctl(h.trackA).getClipById(a);
+    expect(r != nullptr && left != nullptr && MidiEditorProductionFlowAccess::activeClip(*r) == left
+               && MidiEditorProductionFlowAccess::cohortSize(*r) == 1 && left->lengthSamples == 48000
+               && h.ctl(h.trackA).getClips().size() == clipsBefore + 1,
+           "insert silence: the editor stays on the left part (same object), the right part is not added to it");
+    h.undo->invokeUndoFromWindowShortcut();
+    pump(20);
+    r = h.roll();
+    left = h.ctl(h.trackA).getClipById(a);
+    expect(r != nullptr && left != nullptr && MidiEditorProductionFlowAccess::activeClip(*r) == left
+               && left->lengthSamples == 96000 && h.ctl(h.trackA).getClips().size() == clipsBefore,
+           "insert silence: undo restores the event and the editor is bound to the restored object");
+    h.undo->invokeRedoFromWindowShortcut();
+    pump(20);
+    r = h.roll();
+    left = h.ctl(h.trackA).getClipById(a);
+    expect(r != nullptr && left != nullptr && MidiEditorProductionFlowAccess::activeClip(*r) == left
+               && left->lengthSamples == 48000 && h.ctl(h.trackA).getClips().size() == clipsBefore + 1,
+           "insert silence: redo again, the editor follows the live object");
+}
 } // namespace
 
 bool isStabilityTestModeActive() noexcept
@@ -826,6 +875,7 @@ int main(int argc, char** argv)
     testCopyPasteToAnotherTrackMulti();
     testPasteInPlaceKeepsSelection();
     testPlacementGroupEditor();
+    testInsertSilenceWithEditorOpen();
     std::printf("%d checks, %d failure(s)\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }
