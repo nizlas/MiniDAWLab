@@ -15,6 +15,10 @@
 #include "app/InstrumentRuntimeCoordinator.h"
 #include "app/InstrumentTimelineRowCoordinator.h"
 #include "app/InsertSilenceCommand.h"
+#include "app/WindowPlacementGroupsCoordinator.h"
+#include "io/ProjectFile.h"
+#include "ui/UiLayoutSettingsStore.h"
+#include "ui/WindowOwnership.h"
 #include "app/MidiEditorPresenter.h"
 #include "app/UndoRedoCoordinator.h"
 #include "audio/LatencySettingsStore.h"
@@ -844,6 +848,233 @@ void testInsertSilenceWithEditorOpen()
                && left->lengthSamples == 48000 && h.ctl(h.trackA).getClips().size() == clipsBefore + 1,
            "insert silence: redo again, the editor follows the live object");
 }
+
+// -----------------------------------------------------------------------------
+// Keep on top: a real main window as owner, the production presenter + editor window.
+// -----------------------------------------------------------------------------
+struct OwnerWindow final : juce::DocumentWindow
+{
+    explicit OwnerWindow(const juce::String& name, const int x)
+        : DocumentWindow(name, juce::Colours::darkgrey, DocumentWindow::allButtons, true)
+    {
+        setUsingNativeTitleBar(true);
+        setResizable(true, false);
+        setBounds(x, 120, 520, 360);
+    }
+    void closeButtonPressed() override {}
+};
+
+bool anyToolbarOverlap(juce::Button& pin)
+{
+    juce::Component* parent = pin.getParentComponent();
+    if (parent == nullptr || pin.getBounds().isEmpty() || !parent->getLocalBounds().contains(pin.getBounds()))
+    {
+        return true;
+    }
+    for (int i = 0; i < parent->getNumChildComponents(); ++i)
+    {
+        juce::Component* c = parent->getChildComponent(i);
+        if (c != &pin && c->isVisible() && c->getHeight() <= 40 && c->getBounds().intersects(pin.getBounds()))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void testKeepOnTop()
+{
+    Harness h;
+    OwnerWindow mainWindow("DAL main (test)", 80);
+    mainWindow.setVisible(true);
+    h.presenter->setKeepOnTopOwnerProvider([&mainWindow]() -> juce::Component* { return &mainWindow; });
+    const InstrumentMidiClipId a = addBeat(h, h.trackA, 0, "A");
+    const InstrumentMidiClipId b = addBeat(h, h.trackB, 48000, "B");
+
+    // Default off, also for an older project file without the field.
+    expect(!h.presenter->keepOnTop(), "keep on top: off by default");
+    {
+        const juce::File legacy = tempDir().getChildFile("keep-on-top-legacy.dalproj");
+        ProjectFileMidiEditorWorkspaceV1 ws;
+        ws.open = false;
+        expect(h.session.saveProjectToFile(h.transport, legacy, kRate, nullptr, {}, false, "1_4", std::nullopt, std::nullopt, ws).wasOk(),
+               "keep on top: a project without the field is written");
+        juce::String json = legacy.loadFileAsString();
+        expect(!json.contains("keepOnTop"), "keep on top: off is not written (older files have no field)");
+        ProjectFileV1 read;
+        expect(readProjectFile(legacy, read).wasOk() && !read.midiEditorWorkspace.keepOnTop, "keep on top: absent field reads as off");
+        h.presenter->setMidiEditorWindowBoundsFromLoadedProject(read);
+        expect(!h.presenter->keepOnTop(), "keep on top: an older project opens with it off");
+    }
+
+    // Closed editor: set on, then open later -> applied, owned natively, not globally topmost.
+    h.presenter->setKeepOnTop(true);
+    expect(h.editorWindow == nullptr, "keep on top: setting it never opens the editor");
+    h.presenter->openMidiEditorForInstrumentClip(h.trackA, a);
+    pump(60);
+    ExperimentalMidiEditorWindow* first = h.editorWindow.get();
+    expect(first != nullptr && first->isKeepOnTop() && first->keepOnTopButtonForTests() != nullptr
+               && first->keepOnTopButtonForTests()->getToggleState(),
+           "keep on top: an editor opened later starts with the pin on");
+    expect(first != nullptr && first->isKeptInFrontOfOwnerNatively(), "keep on top (Windows): the editor is an owned window of the main window");
+    expect(first != nullptr && !window_ownership::isGloballyTopmost(*first), "keep on top (Windows): not a global always-on-top window");
+
+    // Real window order: the main window is clicked (activated) -> the editor stays in front.
+    mainWindow.toFront(true);
+    pump(120);
+    expect(first != nullptr && window_ownership::isAbove(*first, mainWindow),
+           "window order (Windows): after activating the main window the editor is still in front of it");
+    std::printf("       foreground is main window: %s\n",
+                window_ownership::foregroundWindowHandle() == window_ownership::nativeHandleOf(mainWindow) ? "yes" : "no (OS foreground lock)");
+    expect(first != nullptr && !first->isActiveWindow(), "focus: the editor did not take activation back from the main window");
+
+    // Another (unowned) top-level window, like another program: it covers both.
+    {
+        OwnerWindow other("Other program (test)", 140);
+        other.setVisible(true);
+        other.toFront(true);
+        pump(120);
+        expect(first != nullptr && window_ownership::isAbove(other, *first) && window_ownership::isAbove(other, mainWindow),
+               "window order (Windows): another window brought forward covers both DAL windows");
+        // Back to DAL: the editor is again in front of the main window.
+        mainWindow.toFront(true);
+        pump(120);
+        expect(first != nullptr && window_ownership::isAbove(*first, mainWindow) && window_ownership::isAbove(mainWindow, other),
+               "window order (Windows): back to DAL, the main window is in front of the other window and the editor in front of it");
+    }
+
+    // A DAL dialog is not hidden behind the editor.
+    {
+        auto* dialog = new juce::AlertWindow("Dialog (test)", "A DAL message", juce::MessageBoxIconType::InfoIcon);
+        dialog->addButton("OK", 1);
+        dialog->enterModalState(true, nullptr, true);
+        pump(120);
+        expect(first != nullptr && window_ownership::isAbove(*dialog, *first), "dialogs (Windows): a DAL dialog shows in front of the editor");
+        dialog->exitModalState(0);
+        pump(60);
+    }
+
+    // Minimise and restore the main window: the owned editor goes and comes back with it.
+    mainWindow.setMinimised(true);
+    pump(200);
+    expect(first != nullptr && !window_ownership::isNativeWindowVisible(*first), "minimise (Windows): the editor is hidden with the minimised main window");
+    mainWindow.setMinimised(false);
+    pump(200);
+    expect(first != nullptr && window_ownership::isNativeWindowVisible(*first) && window_ownership::isAbove(*first, mainWindow),
+           "restore (Windows): the editor comes back in front of the main window");
+
+    // Close and reopen the editor: same window, still on and owned.
+    first->closeButtonPressed();
+    pump(60);
+    h.presenter->openMidiEditorForInstrumentClip(h.trackA, a);
+    pump(60);
+    expect(h.editorWindow != nullptr && h.editorWindow->isKeepOnTop() && h.editorWindow->isKeptInFrontOfOwnerNatively(),
+           "close / reopen: still kept on top");
+
+    // Event switch (the editor window is re-created) and undo / redo re-binding keep the state.
+    h.presenter->openMidiEditorForInstrumentClip(h.trackB, b);
+    pump(60);
+    expect(h.editorWindow != nullptr && h.editorWindow->isKeepOnTop() && h.editorWindow->isKeptInFrontOfOwnerNatively(),
+           "event switch: still kept on top");
+    h.ctl(h.trackB).setSelectedClipIdsExclusive(b);
+    h.undo->executeUndoableInstrumentEdit("rename", [&] { return h.ctl(h.trackB).renameInstrumentMidiClip(b, "B2"); });
+    h.undo->invokeUndoFromWindowShortcut();
+    pump(60);
+    h.undo->invokeRedoFromWindowShortcut();
+    pump(60);
+    expect(h.editorWindow != nullptr && h.editorWindow->isKeepOnTop() && h.presenter->keepOnTop(), "undo / redo re-binding: still kept on top");
+    int editorWindows = 0;
+    for (int i = 0; i < juce::Desktop::getInstance().getNumComponents(); ++i)
+    {
+        editorWindows += dynamic_cast<ExperimentalMidiEditorWindow*>(juce::Desktop::getInstance().getComponent(i)) != nullptr ? 1 : 0;
+    }
+    expect(editorWindows == 1, "no duplicate editor windows");
+
+    // The pin itself: a user click turns it off (presenter follows), back to a normal window.
+    juce::Button* pin = h.editorWindow->keepOnTopButtonForTests();
+    pin->triggerClick();
+    pump(60);
+    expect(!h.presenter->keepOnTop() && !h.editorWindow->isKeepOnTop()
+               && window_ownership::ownerHandleOf(*h.editorWindow) == nullptr,
+           "pin click off: normal window again (no owner)");
+    mainWindow.toFront(true);
+    pump(120);
+    expect(window_ownership::isAbove(mainWindow, *h.editorWindow), "pin off (Windows): the main window can cover the editor again");
+    const auto boundsBefore = h.editorWindow->getBounds();
+    pin->triggerClick();
+    pump(60);
+    expect(h.presenter->keepOnTop() && h.editorWindow->getBounds() == boundsBefore,
+           "pin click on: no move / resize, presenter remembers it");
+    expect(pin->getTooltip() == "Keep on top" && !pin->getWantsKeyboardFocus(), "pin: tooltip, never takes keyboard focus");
+    h.editorWindow->setSize(260, 420);
+    pump(40);
+    expect(!anyToolbarOverlap(*pin), "narrow editor: the pin is laid out on the top row without overlapping controls");
+
+    // Save / reopen through the project workspace.
+    {
+        const auto ws = h.presenter->getMidiEditorWorkspaceForProjectSave();
+        const juce::File file = tempDir().getChildFile("keep-on-top.dalproj");
+        expect(ws.has_value() && ws->keepOnTop
+                   && h.session.saveProjectToFile(h.transport, file, kRate, nullptr, {}, false, "1_4", std::nullopt, std::nullopt, ws).wasOk(),
+               "save: the workspace carries keep on top");
+        ProjectFileV1 read;
+        expect(readProjectFile(file, read).wasOk() && read.midiEditorWorkspace.keepOnTop, "reopen: read back on");
+        h.presenter->setKeepOnTop(false);
+        h.presenter->setMidiEditorWindowBoundsFromLoadedProject(read);
+        expect(h.presenter->keepOnTop() && h.editorWindow->isKeepOnTop(), "reopen: applied to the presenter and the open editor");
+    }
+
+    // Two placement groups with different pin states: +, switch, no overwrite of the group left.
+    {
+        UiLayoutSettingsStore store(tempDir().getChildFile("keep-on-top-ui-layout.xml"));
+        WindowPlacementGroupsCoordinator groups(
+            store,
+            WindowPlacementGroupsCoordinator::Callbacks{
+                [&h] {
+                    WindowPlacementGroupSet::Group g;
+                    g.hasMidiEditorWorkspace = true;
+                    g.midiEditorWorkspace = h.presenter->getMidiEditorWorkspaceForProjectSave().value_or(ProjectFileMidiEditorWorkspaceV1{});
+                    g.midiEditorWorkspace.keepOnTop = h.presenter->keepOnTop();
+                    return g;
+                },
+                [&h](const WindowPlacementGroupSet::Group& g) {
+                    h.presenter->applyWindowPlacementGroup(nullptr, g.hasMidiEditorWorkspace ? &g.midiEditorWorkspace : nullptr);
+                },
+                [] {},
+                [] {} });
+        h.presenter->setKeepOnTop(true);
+        groups.resetForNewProject(); // group 1: on (editor open)
+        h.presenter->setKeepOnTop(false);
+        const int two = groups.createGroupFromDisplayed(); // group 2: off ("+" captures the pin)
+        expect(two == 2 && !groups.groups().find(2)->midiEditorWorkspace.keepOnTop && groups.groups().find(1)->midiEditorWorkspace.keepOnTop,
+               "groups: + captures the current pin state; group 1 keeps its own");
+        h.presenter->setKeepOnTop(true); // displayed change in group 2, not saved
+        (void)groups.selectGroup(1);
+        pump(60);
+        expect(h.presenter->keepOnTop() && h.editorWindow != nullptr && h.editorWindow->isKeepOnTop()
+                   && !groups.groups().find(2)->midiEditorWorkspace.keepOnTop,
+               "groups: switching to 1 restores on; group 2 was not overwritten by the unsaved change");
+        (void)groups.selectGroup(2);
+        pump(60);
+        expect(!h.presenter->keepOnTop() && h.editorWindow != nullptr && !h.editorWindow->isKeepOnTop()
+                   && h.editorWindow->isVisible(),
+               "groups: switching to 2 restores off; visibility handled separately (editor stays open)");
+        // A group with the editor closed but keep on top on: switching closes it, keeps the state.
+        WindowPlacementGroupSet::Group closedOn;
+        closedOn.hasMidiEditorWorkspace = true;
+        closedOn.midiEditorWorkspace.open = false;
+        closedOn.midiEditorWorkspace.keepOnTop = true;
+        h.presenter->applyWindowPlacementGroup(nullptr, &closedOn.midiEditorWorkspace);
+        pump(60);
+        expect(h.presenter->keepOnTop() && (h.editorWindow == nullptr || !h.editorWindow->isVisible()),
+               "groups: a closed-editor group sets the pin without opening the editor");
+    }
+    if (h.editorWindow != nullptr)
+    {
+        h.editorWindow->setKeepOnTop(false);
+    }
+    h.editorWindow.reset(); // the editor goes before its owner
+}
 } // namespace
 
 bool isStabilityTestModeActive() noexcept
@@ -876,6 +1107,7 @@ int main(int argc, char** argv)
     testPasteInPlaceKeepsSelection();
     testPlacementGroupEditor();
     testInsertSilenceWithEditorOpen();
+    testKeepOnTop();
     std::printf("%d checks, %d failure(s)\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

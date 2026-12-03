@@ -1708,6 +1708,8 @@ public:
                     }
                 },
             });
+        // Keep on top: the MIDI editor stays in front of THIS window (DAL's main window) only.
+        midiEditorPresenter_->setKeepOnTopOwnerProvider([this]() -> juce::Component* { return getTopLevelComponent(); });
 
         trackLanesView.setArrangementInteractionPeers(instrumentTimelineRowCoordinator_.get(),
                                                       instrumentRuntimeCoordinator_.get());
@@ -2414,7 +2416,12 @@ public:
                     }
                 },
                 [this] {
-                    // New / closed project: one placement group 1 holding the displayed windows.
+                    // New / closed project: Keep on top starts off; one placement group 1 holding
+                    // the displayed windows.
+                    if (midiEditorPresenter_ != nullptr)
+                    {
+                        midiEditorPresenter_->setKeepOnTop(false);
+                    }
                     if (windowPlacementGroups_ != nullptr)
                     {
                         windowPlacementGroups_->resetForNewProject();
@@ -7323,6 +7330,8 @@ private:
             g.hasMidiEditorWorkspace = true;
             g.midiEditorWorkspace = midiEditorPresenter_->getMidiEditorWorkspaceForProjectSave().value_or(
                 ProjectFileMidiEditorWorkspaceV1{});
+            // Keep on top is part of the group's editor configuration even while the editor is closed.
+            g.midiEditorWorkspace.keepOnTop = midiEditorPresenter_->keepOnTop();
         }
         return g;
     }

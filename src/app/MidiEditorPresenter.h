@@ -130,6 +130,16 @@ public:
     void applyWindowPlacementGroup(const ProjectFileMainWindowBoundsV1* bounds,
                                    const ProjectFileMidiEditorWorkspaceV1* workspace) noexcept;
 
+    // --- Keep on top ----------------------------------------------------------------------------
+    /// The editor's Keep on top state for this project / placement group. Remembered here, not in
+    /// the window, so it survives closing the editor, switching events, re-binding after undo / redo
+    /// and re-creating the window; applied to the window whenever one exists. Never opens, shows or
+    /// focuses the editor. Window order only (`ExperimentalMidiEditorWindow::setKeepOnTop`).
+    [[nodiscard]] bool keepOnTop() const noexcept { return keepOnTop_; }
+    void setKeepOnTop(bool on) noexcept;
+    /// The window the editor is kept in front of (DAL's main window).
+    void setKeepOnTopOwnerProvider(std::function<juce::Component*()> provider);
+
     /// When deleting an instrument lane / track that had the MIDI editor targeted at it.
     void resetWindowAndBookingIfOpenOnTrack(TrackId tid) noexcept;
 
@@ -167,6 +177,8 @@ private:
     /// track it belongs to. Track-specific fields are only re-applied when reopening the same track.
     MidiEditorWorkspaceUiState midiEditorUiStateMemo_;
     std::optional<TrackId> midiEditorUiStateMemoTrackId_;
+    bool keepOnTop_ = false;
+    std::function<juce::Component*()> keepOnTopOwnerProvider_;
 
     void rememberMidiEditorWindowBoundsIfWindowExists() noexcept;
 

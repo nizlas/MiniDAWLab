@@ -420,6 +420,10 @@ struct ProjectFileMidiEditorWorkspaceV1
     int velocityLaneHeight = -1;
     /// Row label mode: 1 = piano, 2 = drum names, 0 = absent (auto from kit).
     int rowLabelMode = 0;
+    /// Keep on top: the editor stays in front of DAL's main window (window order only). Optional
+    /// `keepOnTop` key, written only when true; absent (older files, older groups) = off. Kept even
+    /// when the editor is closed (`open` false), so it returns when the editor is opened later.
+    bool keepOnTop = false;
 };
 
 /// One saved window placement group (root `windowPlacementGroups[]`). The project owns its groups;

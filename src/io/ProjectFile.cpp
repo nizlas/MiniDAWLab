@@ -1400,6 +1400,10 @@ juce::Result writeProjectFile(const juce::File& file, const ProjectFileV1& data)
         {
             o->setProperty("rowLabelMode", ws.rowLabelMode);
         }
+        if (ws.keepOnTop)
+        {
+            o->setProperty("keepOnTop", true);
+        }
         return juce::var(o.get());
     };
     if (data.hasMidiEditorWorkspace)
@@ -2218,6 +2222,8 @@ juce::Result readProjectFile(const juce::File& file, ProjectFileV1& out)
         ws.velocityLaneHeight = laneH.isVoid() ? -1 : juce::jlimit(-1, 4000, static_cast<int>(laneH));
         const int mode = static_cast<int>(dyn->getProperty("rowLabelMode"));
         ws.rowLabelMode = (mode == 1 || mode == 2) ? mode : 0;
+        const juce::var keepOnTop = dyn->getProperty("keepOnTop");
+        ws.keepOnTop = keepOnTop.isBool() && static_cast<bool>(keepOnTop); // absent / malformed = off
         return true;
     };
     out.hasMidiEditorWorkspace = readWorkspaceObject(root.getProperty("midiEditorWorkspace", {}), out.midiEditorWorkspace);
