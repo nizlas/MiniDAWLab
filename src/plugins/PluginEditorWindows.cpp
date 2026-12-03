@@ -3,6 +3,7 @@
 // =============================================================================
 
 #include "plugins/PluginEditorWindows.h"
+#include "ui/WindowScreenFit.h"
 
 #include "plugins/PluginInsertHost.h"
 #include "ui/TrackStripButtonGlyphs.h"
@@ -421,6 +422,7 @@ PluginEditorWindow::PluginEditorWindow(PluginInsertHost& host,
     juce::ignoreUnused(proc);
     setUsingNativeTitleBar(true);
     installShell(*this, host, trackId, insertSlotId, std::move(editor));
+    (void) window_screen_fit::fitWindowInPlace(*this, "plugin editor " + getName());
     setVisible(true);
 }
 
@@ -464,6 +466,7 @@ PluginParamsWindow::PluginParamsWindow(PluginInsertHost& host,
     juce::ignoreUnused(proc);
     setUsingNativeTitleBar(true);
     installShell(*this, host, trackId, insertSlotId, std::move(editor));
+    (void) window_screen_fit::fitWindowInPlace(*this, "plugin editor " + getName());
     setVisible(true);
 }
 

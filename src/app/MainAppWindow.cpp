@@ -1,6 +1,7 @@
 ﻿#include <JuceHeader.h>
 
 #include <algorithm>
+#include "io/AppDataDirectory.h"
 #include <cmath>
 #include <limits>
 #include <functional>
@@ -19,12 +20,16 @@
 #include "app/ArrangementMergeCoordinator.h"
 #include "app/MainAppDialogs.h"
 #include "app/MainMenuModel.h"
+#include "app/InsertSilenceCommand.h"
+#include "ui/InsertSilenceDialog.h"
 #include "app/MainWindow.h"
 #include "app/MidiEditorPresenter.h"
 #include "app/PluginHostUiBindings.h"
 #include "app/PortableProjectService.h"
 #include "app/ProjectIoCoordinator.h"
 #include "app/ProjectMainWindowBounds.h"
+#include "app/WindowPlacementGroupsCoordinator.h"
+#include "ui/WindowPlacementGroupStrip.h"
 #include "app/RecordingCoordinator.h"
 #include "app/TrackLanesEditCoordinator.h"
 #include "app/TransportLayoutHelper.h"
@@ -1704,6 +1709,8 @@ public:
                     }
                 },
             });
+        // Keep on top: the MIDI editor stays in front of THIS window (DAL's main window) only.
+        midiEditorPresenter_->setKeepOnTopOwnerProvider([this]() -> juce::Component* { return getTopLevelComponent(); });
 
         trackLanesView.setArrangementInteractionPeers(instrumentTimelineRowCoordinator_.get(),
                                                       instrumentRuntimeCoordinator_.get());
@@ -1992,6 +1999,67 @@ public:
                 });
         };
 
+        // Insert silence: one production command for the ruler menu, the Edit menu and the tests.
+        {
+            InsertSilenceCommand::Deps d;
+            d.session = &session;
+            d.undo = undoRedoCoordinator_.get();
+            d.clipControllerForTrack = [this](const TrackId tid) {
+                return instrumentRuntimeCoordinator_ != nullptr ? instrumentRuntimeCoordinator_->getMidiClipControllerForTrack(tid)
+                                                                : nullptr;
+            };
+            d.isBlocked = [this] { return trackLanesView.isStructuralTimelineEditBlocked(); };
+            d.sampleRate = [this] {
+                if (juce::AudioIODevice* dev = deviceManager.getCurrentAudioDevice())
+                {
+                    const double r = dev->getCurrentSampleRate();
+                    if (r > 0.0 && std::isfinite(r))
+                    {
+                        return r;
+                    }
+                }
+                return 48000.0; // same fallback as the ruler
+            };
+            d.seekPlayhead = [this](const std::int64_t s) {
+                transport.requestSeek(s);
+                uiPlayheadClock_.reanchorTo(s);
+            };
+            d.currentSelection = [this] {
+                std::vector<ArrangementEventId> ids;
+                trackLanesView.copyArrangementEventSelection(ids);
+                std::vector<ArrangementEventSelectionRef> refs;
+                for (const ArrangementEventId& id : ids)
+                {
+                    ArrangementEventSelectionRef r;
+                    r.kind = id.kind == ArrangementEventKind::MidiClip ? ArrangementEventSelectionKind::MidiClip
+                                                                       : ArrangementEventSelectionKind::AudioClip;
+                    r.trackId = id.trackId;
+                    r.eventId = id.eventId;
+                    refs.push_back(r);
+                }
+                return refs;
+            };
+            d.noteSelectionForUndo = [this](ArrangementSelectionUndoSides sides) {
+                if (undoRedoCoordinator_ != nullptr)
+                {
+                    undoRedoCoordinator_->noteArrangementSelectionForCurrentEdit(std::move(sides));
+                }
+            };
+            d.refreshArrangementUi = [this] {
+                syncViewportFromSession();
+                trackLanesView.syncTracksFromSession();
+                refreshInstrumentUi();
+                rulerView.repaint();
+                trackLanesView.repaint();
+                inspectorView_.refreshFromSession();
+            };
+            insertSilenceCommand_ = std::make_unique<InsertSilenceCommand>(std::move(d));
+            rulerView.onInsertSilenceRequested = [this](const std::int64_t sample) {
+                openInsertSilenceDialog(insertSilenceCommand_->barContaining(sample));
+            };
+            rulerView.insertSilenceUnavailableReason = [this] { return insertSilenceCommand_->unavailableReason(); };
+        }
+
         mainMenuModel_ = std::make_unique<mini_daw_app_menu::MainMenuModel>(mini_daw_app_menu::MainMenuActions{
             [this] {
                 if (projectIoCoordinator_ != nullptr)
@@ -2017,6 +2085,8 @@ public:
             [this] { showHelpMenuPopup(); },
             [this] { invokeToggleMixerWindowFromWindowShortcut(); },
             [this] { return mixerWindow_ != nullptr && mixerWindow_->isVisible(); },
+            [this] { openInsertSilenceDialog(insertSilenceCommand_->barContaining(transport.readPlayheadSamplesForUi())); },
+            [this] { return insertSilenceCommand_->unavailableReason(); },
         });
         menuBar_ = std::make_unique<juce::MenuBarComponent>(mainMenuModel_.get());
         addAndMakeVisible(*menuBar_);
@@ -2036,6 +2106,49 @@ public:
             }
         };
         addAndMakeVisible(soloMemoryStrip_);
+
+        // Window placement groups (right of the Solo memories): the project's saved window
+        // layouts. All rules live in `WindowPlacementGroupsCoordinator`; the strip only reports.
+        windowPlacementGroups_ = std::make_unique<WindowPlacementGroupsCoordinator>(
+            uiLayoutSettings_,
+            WindowPlacementGroupsCoordinator::Callbacks{
+                [this] { return captureDisplayedWindowPlacement(); },
+                [this](const WindowPlacementGroupSet::Group& g) { applyWindowPlacementGroup(g); },
+                [this] {
+                    if (projectIoCoordinator_ != nullptr)
+                    {
+                        projectIoCoordinator_->markProjectDirtyFromEdit();
+                    }
+                },
+                [this] {
+                    windowPlacementGroupStrip_.repaint();
+                    resized();
+                },
+            });
+        windowPlacementGroupStrip_.itemsProvider = [this] {
+            return windowPlacementGroups_ != nullptr ? windowPlacementGroups_->stripItems()
+                                                     : std::vector<WindowPlacementGroupStrip::Item>{};
+        };
+        windowPlacementGroupStrip_.onSelectGroup = [this](const int number) {
+            if (windowPlacementGroups_ != nullptr)
+            {
+                (void) windowPlacementGroups_->selectGroup(number);
+            }
+        };
+        windowPlacementGroupStrip_.onCreateGroup = [this] {
+            if (windowPlacementGroups_ != nullptr)
+            {
+                (void) windowPlacementGroups_->createGroupFromDisplayed();
+            }
+        };
+        windowPlacementGroupStrip_.onRenameGroup = [this](const int number) { showRenameWindowPlacementGroupDialog(number); };
+        windowPlacementGroupStrip_.onDeleteGroup = [this](const int number) {
+            if (windowPlacementGroups_ != nullptr)
+            {
+                (void) windowPlacementGroups_->deleteGroup(number);
+            }
+        };
+        addAndMakeVisible(windowPlacementGroupStrip_);
 
         // Shared track heights (one-shot commands, not a mode): item ids match the preset enum + 1.
         // "Custom" is only the no-selection status text — deliberately NOT an item.
@@ -2211,6 +2324,24 @@ public:
                 },
                 [this]() -> std::optional<ProjectFileMixerWindowV1> { return captureMixerWindowForProjectSave(); },
                 [this](const ProjectFileV1& loaded) { restoreMixerWindowFromLoadedProject(loaded); },
+                // Window placement groups: Save / Save As capture the active group (committed only
+                // on success, below); autosave writes the stored groups unchanged.
+                [this](const bool explicitSave) -> std::optional<std::vector<ProjectFileWindowPlacementGroupV1>> {
+                    if (windowPlacementGroups_ == nullptr)
+                    {
+                        return std::nullopt;
+                    }
+                    return windowPlacementGroups_->groupsForProjectSave(explicitSave);
+                },
+                [this](ProjectFileV1& loaded) {
+                    if (windowPlacementGroups_ != nullptr)
+                    {
+                        windowPlacementGroups_->selectForLoadedProject(loaded);
+                        appendProjectLoadDiagnosticLine("load: window placement group "
+                                                        + juce::String(windowPlacementGroups_->groups().activeNumber())
+                                                        + " of " + juce::String((int) windowPlacementGroups_->groups().groups().size()));
+                    }
+                },
                 [this] { showSavingProjectToast(); },
                 // P1H onProjectAboutToBeReplaced: obsolete/cancel the OLD project's proxy work
                 // and drop the runtime-only policy timers before runtimes are cleared (§13.3).
@@ -2257,6 +2388,12 @@ public:
                 // (On Save queues stale destinations; Auto queues only already-eligible work;
                 // Manual/Off queue nothing). Never waits for rendering; autosave never fires it.
                 [this] {
+                    // Window placement groups: commit the active group's capture and remember its
+                    // number as this machine's preference (only on a successful explicit save).
+                    if (windowPlacementGroups_ != nullptr)
+                    {
+                        windowPlacementGroups_->onSuccessfulExplicitSave();
+                    }
                     if (proxyUpdatePolicyService_ != nullptr)
                     {
                         proxyUpdatePolicyService_->noteSuccessfulUserSave();
@@ -2321,7 +2458,19 @@ public:
                         instrumentRuntimeCoordinator_->discardInstrumentControllersAfterProjectClose();
                     }
                 },
-                [this] { continueStartupFollowUpAfterSessionReady(); },
+                [this] {
+                    // New / closed project: Keep on top starts off; one placement group 1 holding
+                    // the displayed windows.
+                    if (midiEditorPresenter_ != nullptr)
+                    {
+                        midiEditorPresenter_->setKeepOnTop(false);
+                    }
+                    if (windowPlacementGroups_ != nullptr)
+                    {
+                        windowPlacementGroups_->resetForNewProject();
+                    }
+                    continueStartupFollowUpAfterSessionReady();
+                },
             });
 
         // Stability C5: app-level states that must block a periodic autosave tick. Everything
@@ -6224,6 +6373,7 @@ public:
             &arrangementVerticalScrollBar_,
             &soloMemoryStrip_,
             &trackRowHeightPresetCombo_,
+            &windowPlacementGroupStrip_,
         });
     }
 
@@ -6849,8 +6999,7 @@ private:
         ctx.describeAutosavePointerIssue = []() -> juce::String
         {
             const juce::File pointer
-                = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-                      .getChildFile("MiniDAWLab")
+                = miniDawAppDataDirectory()
                       .getChildFile("autosave-location.txt");
             if (!pointer.existsAsFile())
             {
@@ -7187,6 +7336,114 @@ private:
         }
     }
 
+    /// [Message thread] The displayed placement of the main window, mixer and MIDI editor, for a
+    /// window placement group (explicit Save of the active group, or "+"). Reads only; changes
+    /// nothing. A window whose bounds cannot be read (minimised) is left out (the coordinator then
+    /// keeps the stored part).
+    [[nodiscard]] WindowPlacementGroupSet::Group captureDisplayedWindowPlacement()
+    {
+        WindowPlacementGroupSet::Group g;
+        if (auto* dw = findParentComponentOfClass<juce::DocumentWindow>())
+        {
+            if (const auto b = captureProjectMainWindowBoundsForProjectSave(*dw))
+            {
+                g.hasMainWindow = true;
+                g.mainWindow = *b;
+                g.mainWindow.followPlayhead = mainFollowPlayhead_;
+            }
+        }
+        if (const auto mx = captureMixerWindowForProjectSave())
+        {
+            g.hasMixer = true;
+            g.mixerOpen = mx->open;
+            g.mixerHasBounds = mx->hasBounds;
+            g.mixerX = mx->x;
+            g.mixerY = mx->y;
+            g.mixerWidth = mx->width;
+            g.mixerHeight = mx->height;
+        }
+        if (midiEditorPresenter_ != nullptr)
+        {
+            if (const auto b = midiEditorPresenter_->getMidiEditorWindowBoundsForProjectSave())
+            {
+                g.hasMidiEditorWindow = true;
+                g.midiEditorWindow = *b;
+            }
+            // Closed editor = a workspace with open=false, so restoring the group hides it.
+            g.hasMidiEditorWorkspace = true;
+            g.midiEditorWorkspace = midiEditorPresenter_->getMidiEditorWorkspaceForProjectSave().value_or(
+                ProjectFileMidiEditorWorkspaceV1{});
+            // Keep on top is part of the group's editor configuration even while the editor is closed.
+            g.midiEditorWorkspace.keepOnTop = midiEditorPresenter_->keepOnTop();
+        }
+        return g;
+    }
+
+    /// [Message thread] Restore a window placement group on the open windows (group switch, or
+    /// deleting the active group). Every window is fitted to the screens present; the stored group
+    /// is not touched. The mixer keeps its section flags / heights; no window is re-created when it
+    /// already shows what the group asks for, and nothing takes focus except a MIDI editor that the
+    /// group opens on another event.
+    void applyWindowPlacementGroup(const WindowPlacementGroupSet::Group& g)
+    {
+        if (g.hasMainWindow)
+        {
+            if (auto* dw = findParentComponentOfClass<juce::DocumentWindow>())
+            {
+                (void) applyProjectWindowBoundsClamped(*dw, g.mainWindow);
+            }
+        }
+        if (g.hasMixer && mixerWindow_ != nullptr)
+        {
+            const juce::Rectangle<int> bounds = g.mixerHasBounds ? juce::Rectangle<int>(g.mixerX, g.mixerY, g.mixerWidth, g.mixerHeight)
+                                                                 : juce::Rectangle<int>();
+            const mixer_layout::SectionVisibility vis = mixerWindow_->content().sectionVisibility();
+            const mixer_layout::SectionHeights heights = mixerWindow_->content().sectionHeights();
+            mixerWindow_->restoreForProject(g.mixerOpen, bounds, vis, heights);
+        }
+        if (midiEditorPresenter_ != nullptr)
+        {
+            midiEditorPresenter_->applyWindowPlacementGroup(g.hasMidiEditorWindow ? &g.midiEditorWindow : nullptr,
+                                                            g.hasMidiEditorWorkspace ? &g.midiEditorWorkspace : nullptr);
+        }
+    }
+
+    /// [Message thread] "Rename..." on a placement group: a small async text dialog. An empty name
+    /// clears the name (the number always stays).
+    void showRenameWindowPlacementGroupDialog(const int number)
+    {
+        if (windowPlacementGroups_ == nullptr)
+        {
+            return;
+        }
+        const WindowPlacementGroupSet::Group* g = windowPlacementGroups_->groups().find(number);
+        if (g == nullptr)
+        {
+            return;
+        }
+        auto* dialog = new juce::AlertWindow("Rename placement group",
+                                             "Name for placement group " + juce::String(number) + " (optional):",
+                                             juce::MessageBoxIconType::NoIcon,
+                                             this);
+        dialog->addTextEditor("name", g->name);
+        if (auto* editor = dialog->getTextEditor("name"))
+        {
+            editor->setInputRestrictions(64);
+        }
+        dialog->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
+        dialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        const juce::Component::SafePointer<TransportControlsContent> safe(this);
+        dialog->enterModalState(true,
+                                juce::ModalCallbackFunction::create([safe, dialog, number](const int result) {
+                                    const juce::String name = dialog->getTextEditorContents("name");
+                                    if (safe != nullptr && result == 1 && safe->windowPlacementGroups_ != nullptr)
+                                    {
+                                        (void) safe->windowPlacementGroups_->renameGroup(number, name);
+                                    }
+                                }),
+                                true);
+    }
+
     /// [Message thread] The mixer mode written by Save, Save As and autosave. Layout edits stay
     /// out of the dirty flag and out of undo; they are captured only when a project file is written.
     [[nodiscard]] std::optional<ProjectFileMixerWindowV1> captureMixerWindowForProjectSave()
@@ -7355,8 +7612,7 @@ private:
         };
         L.isStructuralEditBlocked = [this] { return trackLanesView.isStructuralTimelineEditBlocked(); };
         L.tailProjectLoadDiagnosticLog = [](const int maxLines) -> juce::StringArray {
-            const juce::File log = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-                                       .getChildFile("MiniDAWLab")
+            const juce::File log = miniDawAppDataDirectory()
                                        .getChildFile("project-load-diag.log");
             juce::StringArray all;
             if (log.existsAsFile())
@@ -8527,6 +8783,70 @@ private:
         };
     }
 
+    /// [Message thread] Insert silence dialog, suggesting `suggestedBar` (the bar under a ruler
+    /// right-click, or the playhead's bar from the Edit menu). Nothing changes until Insert; the
+    /// insert position is marked on the ruler while the dialog is open.
+    void openInsertSilenceDialog(const int suggestedBar)
+    {
+        if (insertSilenceCommand_ == nullptr)
+        {
+            return;
+        }
+        if (const juce::String reason = insertSilenceCommand_->unavailableReason(); reason.isNotEmpty())
+        {
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Insert silence", reason);
+            return;
+        }
+        const juce::Component::SafePointer<TransportControlsContent> safe(this);
+        InsertSilenceDialog::Callbacks cb;
+        cb.describe = [](const int bar, const int count) { return InsertSilenceCommand::describe(bar, count); };
+        cb.previewChanged = [safe](const std::optional<int> bar, const int count) {
+            if (safe == nullptr || safe->insertSilenceCommand_ == nullptr)
+            {
+                return;
+            }
+            const auto p = bar.has_value() ? safe->insertSilenceCommand_->plan(*bar, count) : std::nullopt;
+            safe->rulerView.setInsertSilenceMarker(p.has_value() ? std::optional<std::int64_t>(p->positionSamples)
+                                                                 : std::nullopt);
+        };
+        cb.insert = [safe](const int bar, const int count) {
+            if (safe == nullptr || safe->insertSilenceCommand_ == nullptr)
+            {
+                return true;
+            }
+            switch (safe->insertSilenceCommand_->run(bar, count))
+            {
+                case InsertSilenceCommand::Result::inserted:
+                    return true;
+                case InsertSilenceCommand::Result::blocked:
+                    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, "Insert silence",
+                                                           safe->insertSilenceCommand_->unavailableReason());
+                    return false;
+                case InsertSilenceCommand::Result::tooLong:
+                    juce::AlertWindow::showMessageBoxAsync(
+                        juce::MessageBoxIconType::WarningIcon, "Insert silence",
+                        "The project would become too long. Nothing was changed.");
+                    return false;
+                case InsertSilenceCommand::Result::invalidInput:
+                case InsertSilenceCommand::Result::failed:
+                    break;
+            }
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Insert silence",
+                                                   "Insert silence could not be applied. Nothing was changed.");
+            return false;
+        };
+        cb.closed = [safe] {
+            if (safe != nullptr)
+            {
+                safe->rulerView.setInsertSilenceMarker(std::nullopt);
+            }
+        };
+        InsertSilenceDialog::launch(getTopLevelComponent(), suggestedBar, std::move(cb));
+    }
+
+    /// Production Insert silence command (tests reach it through the same object).
+    [[nodiscard]] InsertSilenceCommand* insertSilenceCommandForTests() noexcept { return insertSilenceCommand_.get(); }
+
     void refreshInstrumentUi()
     {
         instrumentTimelineRowCoordinator_->syncInstrumentTimelineRowAttachmentToSession();
@@ -8802,12 +9122,15 @@ private:
     EditTool currentEditTool_ = EditTool::Pointer;
 
     std::unique_ptr<mini_daw_app_menu::MainMenuModel> mainMenuModel_;
+    std::unique_ptr<InsertSilenceCommand> insertSilenceCommand_;
     std::unique_ptr<juce::MenuBarComponent> menuBar_;
 
     AddTrackCornerGlyphButton addTrackCornerPlusButton_;
     EditToolIconStrip editToolIconStrip_;
     /// Spec §3: the four Solo-memory buttons above the track-header column (main window only).
     SoloMemoryStrip soloMemoryStrip_;
+    WindowPlacementGroupStrip windowPlacementGroupStrip_;
+    std::unique_ptr<WindowPlacementGroupsCoordinator> windowPlacementGroups_;
     /// Shared track heights: one-shot Small/Medium/Large commands; shows "Custom" (status only,
     /// never a selectable item) while row heights are mixed. Placed between the Solo memory strip
     /// and the edit tool strip by `applyTransportControlsLayout`.

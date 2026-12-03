@@ -338,6 +338,7 @@ void ClipPasteboardController::invokeCopySelectedClipFromWindowShortcut()
         return;
     }
     clipboard_ = std::move(captured);
+    activeTrackAtCopy_ = session_.getActiveTrackId();
 }
 
 void ClipPasteboardController::invokeCutSelectedClipsFromWindowShortcut()
@@ -353,6 +354,7 @@ void ClipPasteboardController::invokeCutSelectedClipsFromWindowShortcut()
         return;
     }
     clipboard_ = std::move(captured);
+    activeTrackAtCopy_ = session_.getActiveTrackId();
     deleteCurrentSelection(clipboard_->items.size() == 1 ? juce::String("Cut event") : juce::String("Cut events"));
 }
 
@@ -370,7 +372,13 @@ void ClipPasteboardController::invokePasteClipFromWindowShortcut()
     TrackId anchorTrack = session_.getActiveTrackId();
     if (midiSameTrack)
     {
-        anchorTrack = resolveInstrumentMidiPasteTargetTrack(payload.midiSameTrackSourceId);
+        // A MIDI-capable track activated after Copy / Cut (its header clicked) is the target the
+        // user chose. Without that, the existing rule applies: the selected MIDI event's track,
+        // then the source track (paste in place), then the active track. The copied event stays
+        // selected after Copy, so without this check a paste could never reach another track.
+        const TrackId activeNow = session_.getActiveTrackId();
+        const bool chosenAfterCopy = activeNow != activeTrackAtCopy_ && sessionTrackOwnsTimelineMidiClips(session_, activeNow);
+        anchorTrack = chosenAfterCopy ? activeNow : resolveInstrumentMidiPasteTargetTrack(payload.midiSameTrackSourceId);
         if (anchorTrack == kInvalidTrackId)
         {
             juce::AlertWindow::showMessageBoxAsync(

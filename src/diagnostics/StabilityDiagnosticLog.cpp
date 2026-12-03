@@ -3,13 +3,13 @@
 // =============================================================================
 
 #include "diagnostics/StabilityDiagnosticLog.h"
+#include "io/AppDataDirectory.h"
 
 namespace
 {
 [[nodiscard]] juce::File stabilityDiagnosticsDirectory()
 {
-    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("MiniDAWLab");
+    return miniDawAppDataDirectory();
 }
 
 void appendTimestampedLine(const juce::String& fileName,

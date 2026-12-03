@@ -1383,9 +1383,7 @@ juce::Result writeProjectFile(const juce::File& file, const ProjectFileV1& data)
     {
         root->setProperty("midiEditorWindow", makeWindowBoundsVar(data.midiEditorWindowBounds));
     }
-    if (data.hasMidiEditorWorkspace)
-    {
-        const ProjectFileMidiEditorWorkspaceV1& ws = data.midiEditorWorkspace;
+    const auto makeWorkspaceVar = [](const ProjectFileMidiEditorWorkspaceV1& ws) -> juce::var {
         juce::DynamicObject::Ptr o = new juce::DynamicObject();
         o->setProperty("open", ws.open);
         o->setProperty("instrumentTrackId", ws.instrumentTrackId);
@@ -1402,7 +1400,63 @@ juce::Result writeProjectFile(const juce::File& file, const ProjectFileV1& data)
         {
             o->setProperty("rowLabelMode", ws.rowLabelMode);
         }
-        root->setProperty("midiEditorWorkspace", juce::var(o.get()));
+        if (ws.keepOnTop)
+        {
+            o->setProperty("keepOnTop", true);
+        }
+        return juce::var(o.get());
+    };
+    if (data.hasMidiEditorWorkspace)
+    {
+        root->setProperty("midiEditorWorkspace", makeWorkspaceVar(data.midiEditorWorkspace));
+    }
+    // Window placement groups: each part optional; numbers stable. Stored unclamped.
+    if (!data.windowPlacementGroups.empty())
+    {
+        juce::Array<juce::var> groups;
+        for (const ProjectFileWindowPlacementGroupV1& g : data.windowPlacementGroups)
+        {
+            if (g.number < 1)
+            {
+                continue;
+            }
+            juce::DynamicObject::Ptr o = new juce::DynamicObject();
+            o->setProperty("number", g.number);
+            if (g.name.trim().isNotEmpty())
+            {
+                o->setProperty("name", g.name.trim());
+            }
+            if (g.hasMainWindow && g.mainWindow.width >= 1 && g.mainWindow.height >= 1)
+            {
+                o->setProperty("mainWindow", makeWindowBoundsVar(g.mainWindow));
+            }
+            if (g.hasMixer)
+            {
+                juce::DynamicObject::Ptr mx = new juce::DynamicObject();
+                mx->setProperty("open", g.mixerOpen);
+                if (g.mixerHasBounds && g.mixerWidth >= 1 && g.mixerHeight >= 1)
+                {
+                    mx->setProperty("x", g.mixerX);
+                    mx->setProperty("y", g.mixerY);
+                    mx->setProperty("width", g.mixerWidth);
+                    mx->setProperty("height", g.mixerHeight);
+                }
+                o->setProperty("mixerWindow", juce::var(mx.get()));
+            }
+            if (g.hasMidiEditorWindow && g.midiEditorWindow.width >= 1 && g.midiEditorWindow.height >= 1)
+            {
+                o->setProperty("midiEditorWindow", makeWindowBoundsVar(g.midiEditorWindow));
+            }
+            if (g.hasMidiEditorWorkspace)
+            {
+                o->setProperty("midiEditorWorkspace", makeWorkspaceVar(g.midiEditorWorkspace));
+            }
+            groups.add(juce::var(o.get()));
+        }
+        if (!groups.isEmpty())
+        {
+            root->setProperty("windowPlacementGroups", juce::var(groups));
+        }
     }
     if (data.hasMixerWindow)
     {
@@ -2095,49 +2149,49 @@ juce::Result readProjectFile(const juce::File& file, ProjectFileV1& out)
         out.snapResolution = snapResolutionToProjectString(decoded);
     }
 
-    {
-        const auto readWindowBoundsObject = [](const juce::var& mwVar,
-                                               ProjectFileMainWindowBoundsV1& outBounds) -> bool {
-            if (!mwVar.isObject())
+    const auto readWindowBoundsObject = [](const juce::var& mwVar,
+                                           ProjectFileMainWindowBoundsV1& outBounds) -> bool {
+        if (!mwVar.isObject())
+        {
+            return false;
+        }
+        const auto* dyn = mwVar.getDynamicObject();
+        if (dyn == nullptr)
+        {
+            return false;
+        }
+        auto propInt = [](const juce::var& v, int fallback) -> int {
+            if (v.isInt() || v.isInt64())
             {
-                return false;
+                return static_cast<int>(static_cast<juce::int64>(v));
             }
-            const auto* dyn = mwVar.getDynamicObject();
-            if (dyn == nullptr)
+            if (v.isDouble())
             {
-                return false;
+                return juce::roundToInt(static_cast<double>(v));
             }
-            auto propInt = [](const juce::var& v, int fallback) -> int {
-                if (v.isInt() || v.isInt64())
-                {
-                    return static_cast<int>(static_cast<juce::int64>(v));
-                }
-                if (v.isDouble())
-                {
-                    return juce::roundToInt(static_cast<double>(v));
-                }
-                if (v.isString())
-                {
-                    return v.toString().trim().getIntValue();
-                }
-                return fallback;
-            };
-            const int x = propInt(dyn->getProperty("x"), std::numeric_limits<int>::min());
-            const int y = propInt(dyn->getProperty("y"), std::numeric_limits<int>::min());
-            const int ww = propInt(dyn->getProperty("width"), 0);
-            const int hh = propInt(dyn->getProperty("height"), 0);
-            if (x == std::numeric_limits<int>::min() || y == std::numeric_limits<int>::min() || ww < 1
-                || hh < 1)
+            if (v.isString())
             {
-                return false;
+                return v.toString().trim().getIntValue();
             }
-            outBounds.x = x;
-            outBounds.y = y;
-            outBounds.width = juce::jmin(ww, 10000);
-            outBounds.height = juce::jmin(hh, 10000);
-            outBounds.maximized = static_cast<bool>(dyn->getProperty("maximized"));
-            return true;
+            return fallback;
         };
+        const int x = propInt(dyn->getProperty("x"), std::numeric_limits<int>::min());
+        const int y = propInt(dyn->getProperty("y"), std::numeric_limits<int>::min());
+        const int ww = propInt(dyn->getProperty("width"), 0);
+        const int hh = propInt(dyn->getProperty("height"), 0);
+        if (x == std::numeric_limits<int>::min() || y == std::numeric_limits<int>::min() || ww < 1
+            || hh < 1)
+        {
+            return false;
+        }
+        outBounds.x = x;
+        outBounds.y = y;
+        outBounds.width = juce::jmin(ww, 10000);
+        outBounds.height = juce::jmin(hh, 10000);
+        outBounds.maximized = static_cast<bool>(dyn->getProperty("maximized"));
+        return true;
+    };
+    {
         out.hasMainWindowBounds
             = readWindowBoundsObject(root.getProperty("mainWindow", {}), out.mainWindowBounds);
         if (out.hasMainWindowBounds)
@@ -2153,28 +2207,85 @@ juce::Result readProjectFile(const juce::File& file, ProjectFileV1& out)
             = readWindowBoundsObject(root.getProperty("midiEditorWindow", {}), out.midiEditorWindowBounds);
     }
 
-    {
-        const juce::var& wsVar = root.getProperty("midiEditorWorkspace", {});
-        if (wsVar.isObject())
+    const auto readWorkspaceObject = [](const juce::var& wsVar, ProjectFileMidiEditorWorkspaceV1& ws) -> bool {
+        const auto* dyn = wsVar.isObject() ? wsVar.getDynamicObject() : nullptr;
+        if (dyn == nullptr)
         {
-            if (const auto* dyn = wsVar.getDynamicObject())
-            {
-                ProjectFileMidiEditorWorkspaceV1& ws = out.midiEditorWorkspace;
-                ws.open = static_cast<bool>(dyn->getProperty("open"));
-                ws.instrumentTrackId
-                    = static_cast<juce::int64>(dyn->getProperty("instrumentTrackId"));
-                ws.clipId = static_cast<juce::int64>(dyn->getProperty("clipId"));
-                const juce::var topPitch = dyn->getProperty("topVisibleMidiPitch");
-                ws.topVisibleMidiPitch
-                    = topPitch.isVoid() ? -1 : juce::jlimit(-1, 127, static_cast<int>(topPitch));
-                const juce::var laneH = dyn->getProperty("velocityLaneHeight");
-                ws.velocityLaneHeight
-                    = laneH.isVoid() ? -1 : juce::jlimit(-1, 4000, static_cast<int>(laneH));
-                const int mode = static_cast<int>(dyn->getProperty("rowLabelMode"));
-                ws.rowLabelMode = (mode == 1 || mode == 2) ? mode : 0;
-                out.hasMidiEditorWorkspace = true;
-            }
+            return false;
         }
+        ws.open = static_cast<bool>(dyn->getProperty("open"));
+        ws.instrumentTrackId = static_cast<juce::int64>(dyn->getProperty("instrumentTrackId"));
+        ws.clipId = static_cast<juce::int64>(dyn->getProperty("clipId"));
+        const juce::var topPitch = dyn->getProperty("topVisibleMidiPitch");
+        ws.topVisibleMidiPitch = topPitch.isVoid() ? -1 : juce::jlimit(-1, 127, static_cast<int>(topPitch));
+        const juce::var laneH = dyn->getProperty("velocityLaneHeight");
+        ws.velocityLaneHeight = laneH.isVoid() ? -1 : juce::jlimit(-1, 4000, static_cast<int>(laneH));
+        const int mode = static_cast<int>(dyn->getProperty("rowLabelMode"));
+        ws.rowLabelMode = (mode == 1 || mode == 2) ? mode : 0;
+        const juce::var keepOnTop = dyn->getProperty("keepOnTop");
+        ws.keepOnTop = keepOnTop.isBool() && static_cast<bool>(keepOnTop); // absent / malformed = off
+        return true;
+    };
+    out.hasMidiEditorWorkspace = readWorkspaceObject(root.getProperty("midiEditorWorkspace", {}), out.midiEditorWorkspace);
+
+    // Window placement groups (optional, any version). A malformed entry is skipped; numbers
+    // must be positive and unique (first wins); the list is sorted by number. Never a read failure.
+    if (const juce::Array<juce::var>* groups = root.getProperty("windowPlacementGroups", {}).getArray())
+    {
+        for (const juce::var& gv : *groups)
+        {
+            const auto* g = gv.getDynamicObject();
+            if (g == nullptr)
+            {
+                continue;
+            }
+            const juce::var numberVar = g->getProperty("number");
+            if (!(numberVar.isInt() || numberVar.isInt64() || numberVar.isDouble()))
+            {
+                continue;
+            }
+            const juce::int64 number = static_cast<juce::int64>(numberVar);
+            if (number < 1 || number > 1000000)
+            {
+                continue;
+            }
+            bool duplicate = false;
+            for (const auto& have : out.windowPlacementGroups)
+            {
+                duplicate = duplicate || have.number == (int)number;
+            }
+            if (duplicate)
+            {
+                continue;
+            }
+            ProjectFileWindowPlacementGroupV1 pg;
+            pg.number = (int)number;
+            if (g->getProperty("name").isString())
+            {
+                pg.name = g->getProperty("name").toString().trim().substring(0, 64);
+            }
+            pg.hasMainWindow = readWindowBoundsObject(g->getProperty("mainWindow"), pg.mainWindow);
+            pg.hasMidiEditorWindow = readWindowBoundsObject(g->getProperty("midiEditorWindow"), pg.midiEditorWindow);
+            pg.hasMidiEditorWorkspace = readWorkspaceObject(g->getProperty("midiEditorWorkspace"), pg.midiEditorWorkspace);
+            if (const auto* mx = g->getProperty("mixerWindow").getDynamicObject())
+            {
+                pg.hasMixer = true;
+                pg.mixerOpen = mx->getProperty("open").isBool() && static_cast<bool>(mx->getProperty("open"));
+                ProjectFileMainWindowBoundsV1 mb;
+                if (readWindowBoundsObject(g->getProperty("mixerWindow"), mb) && std::abs(mb.x) <= 20000
+                    && std::abs(mb.y) <= 20000)
+                {
+                    pg.mixerHasBounds = true;
+                    pg.mixerX = mb.x;
+                    pg.mixerY = mb.y;
+                    pg.mixerWidth = mb.width;
+                    pg.mixerHeight = mb.height;
+                }
+            }
+            out.windowPlacementGroups.push_back(std::move(pg));
+        }
+        std::sort(out.windowPlacementGroups.begin(), out.windowPlacementGroups.end(),
+                  [](const auto& a, const auto& b) { return a.number < b.number; });
     }
 
     {

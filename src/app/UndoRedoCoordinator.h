@@ -179,7 +179,12 @@ public:
     /// instrument musical state (MIDI clips). `mutator` returns false when the move must not
     /// stick; this method then restores both sides and records nothing. Nothing is recorded
     /// when the mutator changes neither side. Marks the project dirty only when a step is recorded.
-    void executeUndoableArrangementEdit(const juce::String& label, std::function<bool()> mutator);
+    /// `restoresLocators`: the step's undo / redo also restores the locators stored in its
+    /// snapshots (Insert silence moves them; every other edit leaves locators out of history).
+    /// Returns true when a step was recorded.
+    bool executeUndoableArrangementEdit(const juce::String& label,
+                                        std::function<bool()> mutator,
+                                        bool restoresLocators = false);
 
     /// The in-progress edit's selection identities. Consumed by the next recorded step and
     /// discarded when that edit records nothing. Does not record a step by itself.

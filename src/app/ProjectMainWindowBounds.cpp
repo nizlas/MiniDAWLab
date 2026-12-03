@@ -2,22 +2,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
-namespace
-{
-    [[nodiscard]] bool rectHasVisibleOverlapOnDisplays(const juce::Rectangle<int>& r, const int minW,
-                                                      const int minH) noexcept
-    {
-        for (const auto& d : juce::Desktop::getInstance().getDisplays().displays)
-        {
-            const juce::Rectangle<int> inter = r.getIntersection(d.userArea);
-            if (inter.getWidth() >= minW && inter.getHeight() >= minH)
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-} // namespace
+#include "ui/WindowScreenFit.h"
 
 const char* describeWindowBoundsRestoreOutcome(const ProjectWindowBoundsRestoreOutcome o) noexcept
 {
@@ -80,51 +65,31 @@ ProjectWindowBoundsRestoreOutcome applyProjectWindowBoundsClamped(
         w.setFullScreen(false);
     }
 
-    // Size is restored exactly as saved; only guard against nonsense so the window stays grabbable.
+    // Saved size, sanity-capped; then fitted to the screens present now (window_screen_fit): the
+    // whole native frame, title bar included, must lie inside one display's work area. A resizable
+    // window shrinks when needed (never below its minimum size). This changes only what is shown;
+    // the stored placement is left as it was.
     const int width = juce::jlimit(1, 10000, b.width);
     const int height = juce::jlimit(1, 10000, b.height);
-    juce::Rectangle<int> proposed(b.x, b.y, width, height);
-
-    const int visProbeW = juce::jmin(64, width);
-    const int visProbeH = juce::jmin(64, height);
-    if (!rectHasVisibleOverlapOnDisplays(proposed, visProbeW, visProbeH))
+    const juce::Rectangle<int> proposed(b.x, b.y, width, height);
+    int primary = 0;
+    const auto areas = window_screen_fit::currentWorkAreas(primary);
+    bool overlapsAnyDisplay = false;
+    for (const auto& a : areas)
     {
-        w.centreWithSize(width, height);
-        reapplyMaximizedIfSaved();
-        relayoutAndRepaint();
-        return ProjectWindowBoundsRestoreOutcome::centredOffscreenFallback;
+        overlapsAnyDisplay = overlapsAnyDisplay || !proposed.getIntersection(a).isEmpty();
     }
-
-    const juce::Point<int> centre = proposed.getCentre();
-    for (const auto& d : juce::Desktop::getInstance().getDisplays().displays)
-    {
-        if (!d.userArea.contains(centre))
-        {
-            continue;
-        }
-        const auto ua = d.userArea;
-        const int maxX = juce::jmax(ua.getX(), ua.getRight() - proposed.getWidth());
-        const int maxY = juce::jmax(ua.getY(), ua.getBottom() - proposed.getHeight());
-        const int nx = juce::jlimit(ua.getX(), maxX, proposed.getX());
-        const int ny = juce::jlimit(ua.getY(), maxY, proposed.getY());
-        const bool moved = (nx != proposed.getX() || ny != proposed.getY() || width != b.width
-                            || height != b.height);
-        proposed.setPosition(nx, ny);
-        w.setBounds(proposed);
-        if (rectHasVisibleOverlapOnDisplays(proposed, visProbeW, visProbeH))
-        {
-            reapplyMaximizedIfSaved();
-            relayoutAndRepaint();
-            return moved ? ProjectWindowBoundsRestoreOutcome::clampedToDisplay
-                         : ProjectWindowBoundsRestoreOutcome::restoredAsSaved;
-        }
-        break;
-    }
-
-    w.centreWithSize(width, height);
+    const window_screen_fit::FitResult fit = window_screen_fit::fitForWindow(w, proposed);
+    window_screen_fit::applyFitToWindow(w, fit);
     reapplyMaximizedIfSaved();
     relayoutAndRepaint();
-    return ProjectWindowBoundsRestoreOutcome::centredOffscreenFallback;
+    if (!overlapsAnyDisplay)
+    {
+        return ProjectWindowBoundsRestoreOutcome::centredOffscreenFallback;
+    }
+    const bool changed = fit.moved || fit.shrunk || width != b.width || height != b.height;
+    return changed ? ProjectWindowBoundsRestoreOutcome::clampedToDisplay
+                   : ProjectWindowBoundsRestoreOutcome::restoredAsSaved;
 }
 
 std::optional<ProjectFileMainWindowBoundsV1> captureProjectMainWindowBoundsForProjectSave(

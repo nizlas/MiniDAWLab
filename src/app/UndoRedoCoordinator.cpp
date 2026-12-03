@@ -169,8 +169,10 @@ void UndoRedoCoordinator::invokeUndoFromWindowShortcut()
         const std::shared_ptr<const SessionSnapshot> live = session_.loadSessionSnapshotForAudioThread();
         const std::int64_t curL = live ? live->getLeftLocatorSamples() : 0;
         const std::int64_t curR = live ? live->getRightLocatorSamples() : 0;
+        // Locators are not history state, except for a step that moved them (Insert silence).
         const std::shared_ptr<const SessionSnapshot> restoredWithLocators
-            = SessionSnapshot::withLocators(*bundle->timelineSnapshot, curL, curR);
+            = bundle->restoresLocators ? bundle->timelineSnapshot
+                                       : SessionSnapshot::withLocators(*bundle->timelineSnapshot, curL, curR);
         session_.restoreSessionSnapshotForUndo(restoredWithLocators);
         // C2B: republish the routing plan against the restored snapshot *now* — the plugin/
         // instrument restore below can take seconds, and a stale plan across that window feeds
@@ -330,8 +332,10 @@ void UndoRedoCoordinator::invokeRedoFromWindowShortcut()
         const std::shared_ptr<const SessionSnapshot> live = session_.loadSessionSnapshotForAudioThread();
         const std::int64_t curL = live ? live->getLeftLocatorSamples() : 0;
         const std::int64_t curR = live ? live->getRightLocatorSamples() : 0;
+        // Locators are not history state, except for a step that moved them (Insert silence).
         const std::shared_ptr<const SessionSnapshot> restoredWithLocators
-            = SessionSnapshot::withLocators(*bundle->timelineSnapshot, curL, curR);
+            = bundle->restoresLocators ? bundle->timelineSnapshot
+                                       : SessionSnapshot::withLocators(*bundle->timelineSnapshot, curL, curR);
         session_.restoreSessionSnapshotForUndo(restoredWithLocators);
         // C2B: same immediate plan republish as the undo path (see invokeUndo).
         if (callbacks_.rebuildRoutingPlanFromSession)
@@ -798,17 +802,18 @@ void UndoRedoCoordinator::executeUndoableRecordingCommit(const juce::String& lab
     }
 }
 
-void UndoRedoCoordinator::executeUndoableArrangementEdit(const juce::String& label,
-                                                         std::function<bool()> mutator)
+bool UndoRedoCoordinator::executeUndoableArrangementEdit(const juce::String& label,
+                                                         std::function<bool()> mutator,
+                                                         const bool restoresLocators)
 {
     if (callbacks_.isProjectLoadInProgress && callbacks_.isProjectLoadInProgress())
     {
-        return;
+        return false;
     }
     std::shared_ptr<const SessionSnapshot> before = session_.loadSessionSnapshotForAudioThread();
     if (before == nullptr)
     {
-        return;
+        return false;
     }
     std::vector<ProjectFileExperimentalInstrumentTrackV1> beforeMusical;
     if (callbacks_.buildSortedInstrumentMusicalUndoSnapshot)
@@ -857,7 +862,7 @@ void UndoRedoCoordinator::executeUndoableArrangementEdit(const juce::String& lab
             callbacks_.reconcileMidiEditorAfterInstrumentEdit();
         }
         discardArrangementSelectionNote();
-        return;
+        return false;
     }
 
     if (callbacks_.reconcileMidiEditorAfterInstrumentEdit)
@@ -873,12 +878,12 @@ void UndoRedoCoordinator::executeUndoableArrangementEdit(const juce::String& lab
     if (!sessionChanged && !musicalChanged)
     {
         discardArrangementSelectionNote();
-        return;
+        return false;
     }
     if (after == nullptr)
     {
         discardArrangementSelectionNote();
-        return;
+        return false;
     }
     std::optional<InstrumentUndoStepSides> instrumentSides;
     if (musicalChanged)
@@ -886,10 +891,15 @@ void UndoRedoCoordinator::executeUndoableArrangementEdit(const juce::String& lab
         instrumentSides = InstrumentUndoStepSides{ std::move(beforeMusical), std::move(afterMusical) };
     }
     commitRecord(label, std::move(before), std::move(after), std::nullopt, std::move(instrumentSides));
+    if (restoresLocators)
+    {
+        sessionHistory_.markLatestStepRestoresLocators();
+    }
     if (callbacks_.markProjectDirty)
     {
         callbacks_.markProjectDirty();
     }
+    return true;
 }
 
 std::vector<ProjectFileExperimentalInstrumentTrackV1>

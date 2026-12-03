@@ -1,4 +1,5 @@
 #include "plugins/Vst3ChildProcessScan.h"
+#include "io/AppDataDirectory.h"
 
 #include "plugins/PluginDiscovery.h"
 
@@ -50,15 +51,13 @@ juce::File normalizePathToVst3BundleRootDirectory(const juce::File& path) noexce
 
 juce::File getExperimentalVst3DescriptionsV1CacheFile()
 {
-    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("MiniDAWLab")
+    return miniDawAppDataDirectory()
         .getChildFile("experimental-vst3-descriptions.xml");
 }
 
 juce::File getExperimentalVst3DescriptionsV2CacheFile()
 {
-    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("MiniDAWLab")
+    return miniDawAppDataDirectory()
         .getChildFile("experimental-vst3-descriptions-v2.xml");
 }
 
@@ -71,8 +70,7 @@ namespace
 {
     [[nodiscard]] juce::File getVst3OopScanLogFile()
     {
-        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-            .getChildFile("MiniDAWLab")
+        return miniDawAppDataDirectory()
             .getChildFile("experimental-vst3-oop-scan.log");
     }
 
@@ -1833,8 +1831,7 @@ bool mergeCapabilitiesIntoBundle(const juce::File& vst3Bundle,
 
 juce::File getPluginCacheImportLogFile()
 {
-    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("MiniDAWLab")
+    return miniDawAppDataDirectory()
         .getChildFile("plugin-cache-import.log");
 }
 

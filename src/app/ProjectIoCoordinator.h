@@ -52,6 +52,16 @@ public:
         std::function<std::optional<ProjectFileMixerWindowV1>()> getMixerWindowForProjectSave;
         /// Optional: after load end, apply that project's mixer mode (or the machine-local fallback).
         std::function<void(const ProjectFileV1&)> restoreMixerWindowFromLoadedProject;
+        /// Optional: window placement groups for the writer. `explicitSave` = Save / Save As (the
+        /// active group is captured from the displayed windows); false = autosave (stored groups
+        /// as they are, nothing captured). nullopt omits the key.
+        std::function<std::optional<std::vector<ProjectFileWindowPlacementGroupV1>>(bool explicitSave)>
+            getWindowPlacementGroupsForProjectSave;
+        /// Optional: at load end, BEFORE the window restores below: take the project's placement
+        /// groups (or build group 1 from the legacy window objects), choose the active group from
+        /// the machine's preferred number (else the first group) and put that group's placement
+        /// into the legacy window fields of `loaded`, which the existing restores then apply.
+        std::function<void(ProjectFileV1& loaded)> selectWindowPlacementGroupForLoadedProject;
 
         /// Optional: transient "Saving project" indicator, invoked right before the project file write.
         std::function<void()> showSavingProjectIndicator;

@@ -3,6 +3,7 @@
 // =============================================================================
 
 #include "diagnostics/DrumNameDiagnosticFileLog.h"
+#include "io/AppDataDirectory.h"
 #include "diagnostics/DrumNameDiagnosticConfig.h"
 
 #include <juce_events/juce_events.h>
@@ -11,8 +12,7 @@ namespace
 {
     [[nodiscard]] juce::File getDrumNameDiagnosticLogFile()
     {
-        return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-            .getChildFile("MiniDAWLab")
+        return miniDawAppDataDirectory()
             .getChildFile("drum-name-diagnostics.log");
     }
 }

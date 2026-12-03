@@ -1,0 +1,48 @@
+Window placement groups - real app check (Release build of claude/window-placement-groups, 2026-12-01)
+Isolated settings: MINIDAWLAB_SETTINGS_DIR=<temp>/settings (Windows Audio, shared mode, monitor output; no ASIO).
+Fixture: two instrument tracks (no plug-in loaded), one MIDI event each, groups 1 'Big studio' (4200x2600 at -200,-100, mixer open, editor on track 3) and 2 'Laptop'.
+Screens: primary 2560x1392 logical work area (3840x2160 at 150%), second 2560x1392 at x=-2560.
+
+--- project-load-diag.log (isolated) ---
+2026-12-01T22:24:53.017+01:00 load: window placement group 1 of 2
+2026-12-01T22:24:53.025+01:00 load: main window bounds restore x=-200 y=-100 w=4200 h=2600 maximized=0 outcome=clamped
+2026-12-01T22:24:53.028+01:00 load: MIDI editor bounds memo seeded x=2500 y=200 w=1600 h=1200
+2026-12-01T22:24:53.032+01:00 load: MIDI editor restore requested track=3 clip=1
+2026-12-01T22:24:53.077+01:00 load: MIDI editor restore applied bounds=2500,200 1600x1200 topPitch=-1 velLane=-1 rowsMode=0
+2026-12-01T22:24:53.097+01:00 load: mixer open x=380 y=158 w=1800 h=1100
+2026-12-01T22:24:53.105+01:00 load: staged load finished ok file="<temp>\project\PlacementFixture.dalproj"
+2026-12-01T22:25:13.456+01:00 load: window placement group 1 of 2
+2026-12-01T22:25:13.463+01:00 load: main window bounds restore x=-200 y=-100 w=4200 h=2600 maximized=0 outcome=clamped
+2026-12-01T22:25:13.466+01:00 load: MIDI editor bounds memo seeded x=2500 y=200 w=1600 h=1200
+2026-12-01T22:25:13.471+01:00 load: MIDI editor restore requested track=3 clip=1
+2026-12-01T22:25:13.511+01:00 load: MIDI editor restore applied bounds=2500,200 1600x1200 topPitch=-1 velLane=-1 rowsMode=0
+2026-12-01T22:25:13.531+01:00 load: mixer open x=380 y=158 w=1800 h=1100
+2026-12-01T22:25:13.541+01:00 load: staged load finished ok file="<temp>\project\PlacementFixture.dalproj"
+2026-12-01T22:25:45.506+01:00 load: window placement group 2 of 2
+2026-12-01T22:25:45.512+01:00 load: main window bounds restore x=60 y=60 w=1100 h=700 maximized=0 outcome=as-saved
+2026-12-01T22:25:45.514+01:00 load: MIDI editor bounds memo seeded x=300 y=300 w=900 h=500
+2026-12-01T22:25:45.518+01:00 load: MIDI editor restore requested track=4 clip=1
+2026-12-01T22:25:45.556+01:00 load: MIDI editor restore applied bounds=300,300 900x500 topPitch=-1 velLane=-1 rowsMode=0
+2026-12-01T22:25:45.560+01:00 load: mixer hidden x=200 y=200 w=900 h=500
+2026-12-01T22:25:45.568+01:00 load: staged load finished ok file="<temp>\project\PlacementFixture.dalproj"
+2026-12-01T22:25:48.547+01:00 load: window placement group 1 of 2
+2026-12-01T22:25:48.556+01:00 load: main window bounds restore x=-200 y=-100 w=4200 h=2600 maximized=0 outcome=clamped
+2026-12-01T22:25:48.558+01:00 load: MIDI editor bounds memo seeded x=2500 y=200 w=1600 h=1200
+2026-12-01T22:25:48.562+01:00 load: MIDI editor restore requested track=3 clip=1
+2026-12-01T22:25:48.606+01:00 load: MIDI editor restore applied bounds=2500,200 1600x1200 topPitch=-1 velLane=-1 rowsMode=0
+2026-12-01T22:25:48.628+01:00 load: mixer open x=380 y=158 w=1800 h=1100
+2026-12-01T22:25:48.638+01:00 load: staged load finished ok file="<temp>\project\PlacementFixture.dalproj"
+
+--- window rectangles while open (group 1, logical px) ---
+main 'PlacementFixture - Danielssons Audio Lab' outer -1,0 2561x1392; mixer 373,128 1815x1137; 'MIDI Editor - Drums' 945,155 1615x1237 (one of each)
+
+--- local preference ---
+none -> group 1, no ui-layout.xml written; preferred=2 -> group 2 (as saved, editor on track 4, mixer hidden), file still 2; preferred=7 -> group 1, file still 7
+fixture SHA-256 before and after every open: 91F3C66FA9569698FD6C3E91220E75847E339B404DF616FAD5976747FA0E405D
+real %APPDATA%\MiniDAWLab listing identical before/after
+
+--- base link check (49426b4, same build setup) ---
+PluginInsertTempoFocusedTests_artefacts\Release\PluginInsertTempoFocusedTests.exe : fatal error LNK1120: 1 unresolved externals
+EventEnvelopeFocusedTests_artefacts\Release\EventEnvelopeFocusedTests.exe : fatal error LNK1120: 6 unresolved externals
+WaveformReloadFocusedTests_artefacts\Release\WaveformReloadFocusedTests.exe : fatal error LNK1120: 6 unresolved externals
+unresolved symbols identical to the branch (7 unique)

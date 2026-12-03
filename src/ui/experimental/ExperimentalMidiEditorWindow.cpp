@@ -1,4 +1,5 @@
 #include "ExperimentalMidiEditorWindow.h"
+#include "ui/WindowScreenFit.h"
 #include "io/InstrumentMidiClipExport.h"
 #include "ExperimentalMidiPattern.h"
 #include "ExperimentalMidiPatternPlayer.h"
@@ -15,6 +16,8 @@
 #include "ui/TimelineViewportModel.h"
 #include "ui/TransportShortcutKeys.h"
 #include "ui/CollapsibleSideStrip.h"
+#include "ui/TrackStripButtonGlyphs.h"
+#include "ui/WindowOwnership.h"
 #include "diagnostics/UndoDiagnosticConfig.h"
 #include "diagnostics/UndoDiagnosticFileLog.h"
 #include "diagnostics/DrumNameDiagnosticConfig.h"
@@ -46,6 +49,44 @@ namespace
         roll.setEditablePitchRange(ExperimentalPianoRollView::kFullPitchLow,
                                    ExperimentalPianoRollView::kFullPitchHigh);
     }
+
+    /// "Keep on top" pin: a toggle in DAL's strip-button style with a drawn pushpin (no text glyph).
+    /// Lit (accent face, pin upright) when on; neutral face, pin tilted when off. Never takes
+    /// keyboard focus, so a click cannot steal keys from the roll or the arrangement.
+    class KeepOnTopPinButton final : public juce::Button
+    {
+    public:
+        KeepOnTopPinButton()
+            : juce::Button("Keep on top")
+        {
+            setClickingTogglesState(true);
+            setTooltip("Keep on top");
+            setWantsKeyboardFocus(false);
+            setMouseClickGrabsKeyboardFocus(false);
+        }
+
+        void paintButton(juce::Graphics& g, const bool highlighted, const bool down) override
+        {
+            using namespace track_strip_glyphs;
+            const bool on = getToggleState();
+            const auto body = getLocalBounds().toFloat().reduced(1.0f);
+            const float side = juce::jmin(body.getWidth(), body.getHeight());
+            const auto square = body.withSizeKeepingCentre(side, side);
+            drawStandardStripButtonFace(g, square, juce::Colour(on ? 0xff2f6f9fu : kNeutralFaceArgb),
+                                        juce::Colour(kCtlNeutralEdgeArgb), highlighted || down);
+            // Pushpin: round head, collar, needle; upright when on, tilted when off.
+            const float s = side;
+            juce::Path pin;
+            pin.addEllipse(-0.20f * s, -0.36f * s, 0.40f * s, 0.24f * s);          // head
+            pin.addRectangle(-0.07f * s, -0.14f * s, 0.14f * s, 0.14f * s);         // collar
+            pin.addRectangle(-0.22f * s, 0.0f, 0.44f * s, 0.06f * s);               // flange
+            pin.addTriangle(-0.035f * s, 0.06f * s, 0.035f * s, 0.06f * s, 0.0f, 0.36f * s); // needle
+            const auto centre = square.getCentre();
+            pin.applyTransform(juce::AffineTransform::rotation(on ? 0.0f : 0.6f).translated(centre.x, centre.y));
+            g.setColour(juce::Colour(on ? 0xfff8f8ffu : kGlyphOffLetterArgb));
+            g.fillPath(pin);
+        }
+    };
 } // namespace
 
 class ExperimentalMidiEditorWindow::Body final : public juce::Component,
@@ -193,6 +234,8 @@ public:
                 rv->setFollowPlayheadEnabled(followPlayheadToggle_.getToggleState());
             }
         };
+
+        addAndMakeVisible(keepOnTopButton_);
 
         addAndMakeVisible(fitDrumsButton_);
         fitDrumsButton_.setButtonText("Fit Drums");
@@ -740,7 +783,9 @@ public:
     [[nodiscard]] std::vector<ToolbarControl> toolbarControls()
     {
         return {
-            { &selectedNoteVelLabel_, kSelectedNoteLabelW, 0, true, 4 },
+            // Keep on top first: always on the top row, never overlapping (flow layout).
+            { &keepOnTopButton_, 24, 0, true, 2 },
+            { &selectedNoteVelLabel_, kSelectedNoteLabelW, kGroupGapPx, true, 4 },
             { &selectedNoteVelField_, kSelectedNoteFieldW, 0, true, 3 },
             { &selectedNoteOffLabel_, kSelectedNoteLabelW, 0, true, 4 },
             { &selectedNoteOffField_, kSelectedNoteFieldW, 0, true, 3 },
@@ -803,11 +848,19 @@ public:
         // computed two-row minimum (derived from the visible control widths and spacing) so the
         // second row wraps instead of clipping. Height minimum stays free (shrink-wrap steer).
         {
-            const int minClientW =
+            int minClientW =
                 midi_editor_toolbar::minimumWidthForRows(items, midi_editor_toolbar::kMaxRows)
                 + 2 * kToolbarSideInsetPx;
             if (auto* win = dynamic_cast<juce::ResizableWindow*>(getTopLevelComponent()))
             {
+                // Never wider than the screen's work area allows (small laptop): the window must
+                // stay fully on screen and resizable; the toolbar then clips at its right end.
+                // Same rule as window_screen_fit: half the work area when the toolbar minimum is wider.
+                const int maxClientW = window_screen_fit::maxClientSizeFor(*win).x;
+                if (minClientW > maxClientW)
+                {
+                    minClientW = juce::jmax(1, maxClientW / 2);
+                }
                 if (auto* c = win->getConstrainer(); c != nullptr && c->getMinimumWidth() != minClientW)
                 {
                     win->setResizeLimits(minClientW, 1, 10000, 10000);
@@ -1130,6 +1183,7 @@ private:
     juce::TextButton followPlayheadToggle_;
     juce::TextButton fitDrumsButton_;
     juce::TextButton midiChannelMenuButton_;
+    KeepOnTopPinButton keepOnTopButton_;
     juce::Label midiChannelReadoutLabel_;
     juce::Label modeLabel_;
     collapsible_side_strip::ResizeSplitter midiRollResizeSplitter_;
@@ -2399,6 +2453,23 @@ ExperimentalMidiEditorWindow::ExperimentalMidiEditorWindow(ExperimentalInstrumen
     addKeyListener(this);
     setWantsKeyboardFocus(true);
     setContentOwned(new Body(host), true);
+    if (auto* b = dynamic_cast<Body*>(getContentComponent()))
+    {
+        b->keepOnTopButton_.onClick = [this] {
+            auto* body = dynamic_cast<Body*>(getContentComponent());
+            if (body == nullptr)
+            {
+                return;
+            }
+            const bool on = body->keepOnTopButton_.getToggleState();
+            keepOnTop_ = on;
+            applyKeepOnTopOwnership();
+            if (onKeepOnTopChangedByUser != nullptr)
+            {
+                onKeepOnTopChangedByUser(on);
+            }
+        };
+    }
     setResizable(true, true);
     // No artificial minimum (Conny): the user may collapse the window until the grid disappears,
     // e.g. shrink-wrapping a small drum kit's rows with the velocity lane hidden. Layout code
@@ -2411,6 +2482,60 @@ ExperimentalMidiEditorWindow::ExperimentalMidiEditorWindow(ExperimentalInstrumen
     {
         host_.setOnPluginPitchNamesCacheMayHaveChanged([this] { syncInstrumentStateFromHost(); });
     }
+}
+
+void ExperimentalMidiEditorWindow::setKeepOnTop(const bool on)
+{
+    keepOnTop_ = on;
+    if (auto* b = dynamic_cast<Body*>(getContentComponent()))
+    {
+        b->keepOnTopButton_.setToggleState(on, juce::dontSendNotification);
+    }
+    applyKeepOnTopOwnership();
+}
+
+void ExperimentalMidiEditorWindow::setKeepOnTopOwnerProvider(std::function<juce::Component*()> provider)
+{
+    keepOnTopOwnerProvider_ = std::move(provider);
+    applyKeepOnTopOwnership();
+}
+
+void ExperimentalMidiEditorWindow::applyKeepOnTopOwnership()
+{
+    juce::Component* owner = (keepOnTop_ && keepOnTopOwnerProvider_ != nullptr) ? keepOnTopOwnerProvider_() : nullptr;
+    if (owner == this)
+    {
+        owner = nullptr;
+    }
+    (void)window_ownership::setOwner(*this, owner);
+}
+
+bool ExperimentalMidiEditorWindow::isKeptInFrontOfOwnerNatively()
+{
+    juce::Component* owner = keepOnTopOwnerProvider_ != nullptr ? keepOnTopOwnerProvider_() : nullptr;
+    return owner != nullptr && window_ownership::ownerHandleOf(*this) != nullptr
+           && window_ownership::ownerHandleOf(*this) == window_ownership::nativeHandleOf(*owner);
+}
+
+void ExperimentalMidiEditorWindow::addToDesktop(const int windowStyleFlags, void* nativeWindowToAttachTo)
+{
+    DocumentWindow::addToDesktop(windowStyleFlags, nativeWindowToAttachTo);
+    applyKeepOnTopOwnership(); // a new native peer starts without the owner relation
+}
+
+void ExperimentalMidiEditorWindow::visibilityChanged()
+{
+    DocumentWindow::visibilityChanged();
+    if (isVisible() && keepOnTop_)
+    {
+        applyKeepOnTopOwnership();
+    }
+}
+
+juce::Button* ExperimentalMidiEditorWindow::keepOnTopButtonForTests()
+{
+    auto* b = dynamic_cast<Body*>(getContentComponent());
+    return b != nullptr ? &b->keepOnTopButton_ : nullptr;
 }
 
 ExperimentalMidiEditorWindow::~ExperimentalMidiEditorWindow()

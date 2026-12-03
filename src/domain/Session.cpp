@@ -1505,6 +1505,40 @@ std::optional<std::pair<PlacedClipId, PlacedClipId>> Session::splitClip(
     return std::make_pair(leftId, rightId);
 }
 
+bool Session::applyInsertSilence(const insert_silence::Plan& plan) noexcept
+{
+    const std::shared_ptr<const SessionSnapshot> current = loadSessionSnapshotForAudioThread();
+    if (current == nullptr || plan.lengthSamples <= 0 || plan.positionSamples < 0)
+    {
+        return false;
+    }
+    // Validate every position that will move before anything changes.
+    std::int64_t latest = juce::jmax(current->getLeftLocatorSamples(), current->getRightLocatorSamples());
+    latest = juce::jmax(latest, getArrangementExtentSamples());
+    for (int ti = 0; ti < current->getNumTracks(); ++ti)
+    {
+        const Track& tr = current->getTrack(ti);
+        for (int ci = 0; ci < tr.getNumPlacedClips(); ++ci)
+        {
+            const PlacedClip& c = tr.getPlacedClip(ci);
+            latest = juce::jmax(latest, c.getStartSample() + c.getEffectiveLengthSamples());
+        }
+    }
+    if (insert_silence::overflowsAfterInsert(latest, plan))
+    {
+        return false;
+    }
+    PlacedClipId nextId = nextPlacedClipId_;
+    const std::shared_ptr<const SessionSnapshot> next = SessionSnapshot::withInsertSilence(*current, plan, nextId);
+    if (next == nullptr)
+    {
+        return false;
+    }
+    nextPlacedClipId_ = nextId;
+    std::atomic_store_explicit(&sessionSnapshot_, next, std::memory_order_release);
+    return true;
+}
+
 void Session::moveTrack(const TrackId movedTrackId, const int destIndex) noexcept
 {
     if (movedTrackId == kInvalidTrackId)
@@ -2566,7 +2600,8 @@ juce::Result Session::saveProjectToFile(Transport& transport,
                                        std::optional<ProjectFileMainWindowBoundsV1> midiEditorWindowBoundsForSave,
                                        std::optional<ProjectFileMidiEditorWorkspaceV1> midiEditorWorkspaceForSave,
                                        std::optional<ProjectFileTrackRowHeightsV1> trackRowHeightsForSave,
-                                       std::optional<ProjectFileMixerWindowV1> mixerWindowForSave)
+                                       std::optional<ProjectFileMixerWindowV1> mixerWindowForSave,
+                                       std::optional<std::vector<ProjectFileWindowPlacementGroupV1>> windowPlacementGroupsForSave)
 {
     const std::shared_ptr<const SessionSnapshot> s = loadSessionSnapshotForAudioThread();
     if (s == nullptr)
@@ -2635,6 +2670,10 @@ juce::Result Session::saveProjectToFile(Transport& transport,
     {
         out.hasMixerWindow = true;
         out.mixerWindow = *mixerWindowForSave;
+    }
+    if (windowPlacementGroupsForSave.has_value())
+    {
+        out.windowPlacementGroups = *windowPlacementGroupsForSave;
     }
     // Visual track groups (v27): persist only groups that are displayable right now (≥2 existing
     // members, contiguous), with members filtered to the saved snapshot in session order — stale

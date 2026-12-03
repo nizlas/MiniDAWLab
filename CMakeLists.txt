@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(MiniDAWLab VERSION 1.4.1 LANGUAGES C CXX)
+project(MiniDAWLab VERSION 1.4.4 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -42,6 +42,10 @@ target_include_directories(MiniDAWLab PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_sources(MiniDAWLab PRIVATE
     src/app/MainAppWindow.cpp
     src/app/ProjectMainWindowBounds.cpp
+    src/app/WindowPlacementGroups.cpp
+    src/app/WindowPlacementGroupsCoordinator.cpp
+    src/app/InsertSilenceCommand.cpp
+    src/ui/InsertSilenceDialog.cpp
     src/app/AddInstrumentTrackCoordinator.cpp
     src/app/ArrangementEventSelectionCoordinator.cpp
     src/app/MainAppDialogs.cpp
@@ -154,6 +158,7 @@ target_sources(MiniDAWLab PRIVATE
     src/ui/experimental/ExperimentalPianoRollView.cpp
     src/ui/experimental/ExperimentalPianoRollCohort.cpp
     src/ui/experimental/ExperimentalMidiEditorWindow.cpp
+    src/ui/WindowOwnership.cpp
 )
 
 target_compile_definitions(MiniDAWLab
@@ -647,6 +652,7 @@ target_sources(MidiEditorCohortFocusedTests PRIVATE
     src/ui/TimelineRulerView.cpp
     src/ui/TimelineViewportModel.cpp
     src/ui/experimental/ExperimentalMidiEditorWindow.cpp
+    src/ui/WindowOwnership.cpp
     src/ui/experimental/ExperimentalMidiImport.cpp
     src/ui/experimental/ExperimentalMidiPatternPlayer.cpp
     src/ui/experimental/ExperimentalMidiPatternPlayerHostBinding.cpp
@@ -748,6 +754,182 @@ if (MSVC)
     target_compile_options(ArrangementMidiEventFocusedTests PRIVATE /wd4458)
 endif()
 juce_generate_juce_header(ArrangementMidiEventFocusedTests)
+# -----------------------------------------------------------------------------
+# InsertSilenceFocusedTests: Insert silence through the production command, the ruler's right-click
+# menu, the Edit menu model and the dialog; audio split / move, MIDI split with resumed notes and
+# the render snapshot (sustain, CC), Off / muted / MIDI rows, locators, undo / redo, save.
+# -----------------------------------------------------------------------------
+juce_add_console_app(InsertSilenceFocusedTests PRODUCT_NAME "InsertSilenceFocusedTests")
+target_sources(InsertSilenceFocusedTests PRIVATE
+    tests/selftest/InsertSilenceFocusedTestsMain.cpp
+    src/app/InsertSilenceCommand.cpp
+    src/app/MainMenuModel.cpp
+    src/ui/InsertSilenceDialog.cpp
+    src/app/ArrangementEventSelectionCoordinator.cpp
+    src/app/InstrumentMusicalUndoSnapshot.cpp
+    src/app/InstrumentRuntimeCoordinator.cpp
+    src/app/InstrumentTimelineRowCoordinator.cpp
+    src/app/UndoRedoCoordinator.cpp
+    src/audio/LatencySettingsStore.cpp
+    src/diagnostics/DrumNameDiagnosticFileLog.cpp
+    src/diagnostics/ExperimentalPlaybackRoutingLog.cpp
+    src/diagnostics/PlaybackUiLoadLog.cpp
+    src/diagnostics/ProjectLoadDiagnosticLog.cpp
+    src/diagnostics/StabilityDiagnosticLog.cpp
+    src/diagnostics/StabilityInvariants.cpp
+    src/diagnostics/UndoDiagnosticFileLog.cpp
+    src/domain/AudioClip.cpp
+    src/domain/AudioMixdownProjectSettings.cpp
+    src/domain/PlacedClip.cpp
+    src/domain/Session.cpp
+    src/domain/SessionHistory.cpp
+    src/domain/SessionRouting.cpp
+    src/domain/SessionSnapshot.cpp
+    src/domain/Track.cpp
+    src/engine/CountInClickOutput.cpp
+    src/engine/InstrumentRenderPool.cpp
+    src/engine/LiveMidiInputBus.cpp
+    src/engine/PlaybackEngine.cpp
+    src/engine/PlaybackMixHelpers.cpp
+    src/engine/ReadAheadRenderer.cpp
+    src/engine/RecorderService.cpp
+    src/engine/RoutingPlanBuilder.cpp
+    src/engine/SoloMuteView.cpp
+    src/instruments/InstrumentTrackController.cpp
+    src/io/AudioFileLoader.cpp
+    src/io/AudioWaveformCache.cpp
+    src/io/MonoWavFileWriter.cpp
+    src/io/ProjectFile.cpp
+    src/plugins/ExperimentalInstrumentHost.cpp
+    src/plugins/InstrumentCatalog.cpp
+    src/plugins/PluginDiscovery.cpp
+    src/plugins/PluginEditorWindows.cpp
+    src/plugins/PluginInsertHost.cpp
+    src/plugins/isolation/IsolatedInsertHosting.cpp
+    src/plugins/Vst3ChildProcessScan.cpp
+    src/transport/Transport.cpp
+    src/ui/ClipWaveformView.cpp
+    src/ui/ForbiddenCursor.cpp
+    src/ui/InspectorPanControl.cpp
+    src/ui/InspectorView.cpp
+    src/ui/TimelineLocatorPainter.cpp
+    src/ui/UiPlayheadClock.cpp
+    src/ui/TimelineRulerView.cpp
+    src/ui/TimelineViewportModel.cpp
+    src/ui/TrackHeaderView.cpp
+    src/ui/TrackLanesView.cpp
+    src/ui/experimental/ExperimentalMidiPatternPlayer.cpp)
+target_include_directories(InsertSilenceFocusedTests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(InsertSilenceFocusedTests PRIVATE
+    JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1
+    JUCE_USE_MP3AUDIOFORMAT=1)
+target_link_libraries(InsertSilenceFocusedTests PRIVATE
+    juce::juce_audio_utils
+    juce::juce_audio_processors
+    juce::juce_audio_formats
+    juce::juce_audio_devices
+    juce::juce_cryptography
+    juce::juce_gui_extra
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags)
+if (MSVC)
+    target_compile_options(InsertSilenceFocusedTests PRIVATE /wd4458)
+endif()
+juce_generate_juce_header(InsertSilenceFocusedTests)
+# -----------------------------------------------------------------------------
+# MidiEditorRebindFocusedTests: the MIDI editor kept open through arrangement Copy / Paste onto
+# another instrument track, double-click, audition and note drags. Production presenter, window,
+# clipboard, lanes, runtime and undo; a deterministic test instrument + MIDI capture per host.
+# -----------------------------------------------------------------------------
+juce_add_console_app(MidiEditorRebindFocusedTests PRODUCT_NAME "MidiEditorRebindFocusedTests")
+target_sources(MidiEditorRebindFocusedTests PRIVATE
+    tests/selftest/MidiEditorRebindFocusedTestsMain.cpp
+    src/app/InsertSilenceCommand.cpp
+    src/app/WindowPlacementGroups.cpp
+    src/app/WindowPlacementGroupsCoordinator.cpp
+    src/ui/UiLayoutSettingsStore.cpp
+    src/app/ArrangementEventSelectionCoordinator.cpp
+    src/app/ClipPasteboardController.cpp
+    src/app/InstrumentMusicalUndoSnapshot.cpp
+    src/app/InstrumentRuntimeCoordinator.cpp
+    src/app/InstrumentTimelineRowCoordinator.cpp
+    src/app/MidiEditorPresenter.cpp
+    src/app/ProjectMainWindowBounds.cpp
+    src/app/UndoRedoCoordinator.cpp
+    src/audio/LatencySettingsStore.cpp
+    src/diagnostics/DrumNameDiagnosticFileLog.cpp
+    src/diagnostics/ExperimentalPlaybackRoutingLog.cpp
+    src/diagnostics/PlaybackUiLoadLog.cpp
+    src/diagnostics/ProjectLoadDiagnosticLog.cpp
+    src/diagnostics/StabilityDiagnosticLog.cpp
+    src/diagnostics/StabilityInvariants.cpp
+    src/diagnostics/UndoDiagnosticFileLog.cpp
+    src/domain/AudioClip.cpp
+    src/domain/AudioMixdownProjectSettings.cpp
+    src/domain/PlacedClip.cpp
+    src/domain/Session.cpp
+    src/domain/SessionHistory.cpp
+    src/domain/SessionRouting.cpp
+    src/domain/SessionSnapshot.cpp
+    src/domain/Track.cpp
+    src/engine/CountInClickOutput.cpp
+    src/engine/InstrumentRenderPool.cpp
+    src/engine/LiveMidiInputBus.cpp
+    src/engine/PlaybackEngine.cpp
+    src/engine/PlaybackMixHelpers.cpp
+    src/engine/ReadAheadRenderer.cpp
+    src/engine/RecorderService.cpp
+    src/engine/RoutingPlanBuilder.cpp
+    src/engine/SoloMuteView.cpp
+    src/instruments/InstrumentTrackController.cpp
+    src/io/AudioFileLoader.cpp
+    src/io/AudioWaveformCache.cpp
+    src/io/InstrumentMidiClipExport.cpp
+    src/io/MonoWavFileWriter.cpp
+    src/io/ProjectFile.cpp
+    src/plugins/ExperimentalInstrumentHost.cpp
+    src/plugins/InstrumentCatalog.cpp
+    src/plugins/PluginDiscovery.cpp
+    src/plugins/PluginEditorWindows.cpp
+    src/plugins/PluginInsertHost.cpp
+    src/plugins/isolation/IsolatedInsertHosting.cpp
+    src/plugins/Vst3ChildProcessScan.cpp
+    src/transport/Transport.cpp
+    src/ui/ClipWaveformView.cpp
+    src/ui/CollapsibleSideStrip.cpp
+    src/ui/ForbiddenCursor.cpp
+    src/ui/InspectorPanControl.cpp
+    src/ui/InspectorView.cpp
+    src/ui/TimelineLocatorPainter.cpp
+    src/ui/UiPlayheadClock.cpp
+    src/ui/TimelineRulerView.cpp
+    src/ui/TimelineViewportModel.cpp
+    src/ui/TrackHeaderView.cpp
+    src/ui/TrackLanesView.cpp
+    src/ui/experimental/ExperimentalMidiEditorWindow.cpp
+    src/ui/WindowOwnership.cpp
+    src/ui/experimental/ExperimentalMidiImport.cpp
+    src/ui/experimental/ExperimentalMidiPatternPlayer.cpp
+    src/ui/experimental/ExperimentalMidiPatternPlayerHostBinding.cpp
+    src/ui/experimental/ExperimentalPianoRollCohort.cpp
+    src/ui/experimental/ExperimentalPianoRollView.cpp)
+target_include_directories(MidiEditorRebindFocusedTests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_compile_definitions(MidiEditorRebindFocusedTests PRIVATE
+    JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1
+    JUCE_USE_MP3AUDIOFORMAT=1)
+target_link_libraries(MidiEditorRebindFocusedTests PRIVATE
+    juce::juce_audio_utils
+    juce::juce_audio_processors
+    juce::juce_audio_formats
+    juce::juce_audio_devices
+    juce::juce_cryptography
+    juce::juce_gui_extra
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags)
+if (MSVC)
+    target_compile_options(MidiEditorRebindFocusedTests PRIVATE /wd4458)
+endif()
+juce_generate_juce_header(MidiEditorRebindFocusedTests)
 
 # -----------------------------------------------------------------------------
 # EventMergeFocusedTests: "Merge events" through ArrangementMergeCoordinator with the real lanes
@@ -1336,6 +1518,49 @@ target_link_libraries(MixerFocusedTests
         juce::juce_audio_formats
         juce::juce_audio_devices
         juce::juce_audio_processors
+        juce::juce_gui_basics
+        juce::juce_events
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_warning_flags
+)
+
+# -----------------------------------------------------------------------------
+# WindowPlacementGroupsFocusedTests: saved window placement groups — the pure group set, the
+# coordinator through the production save sequence (Session::saveProjectToFile / readProjectFile),
+# two machine-local ui-layout.xml files, legacy projects, window_screen_fit on synthetic screens and
+# a real DocumentWindow kept off the desktop, and the toolbar strip geometry. No device, no window
+# on screen. Plugin / instrument entry points Session.cpp references are never-executed link stubs.
+# -----------------------------------------------------------------------------
+juce_add_console_app(WindowPlacementGroupsFocusedTests PRODUCT_NAME "WindowPlacementGroupsFocusedTests")
+target_sources(WindowPlacementGroupsFocusedTests PRIVATE
+    tests/selftest/WindowPlacementGroupsFocusedTestsMain.cpp
+    src/app/ProjectMainWindowBounds.cpp
+    src/app/WindowPlacementGroups.cpp
+    src/app/WindowPlacementGroupsCoordinator.cpp
+    src/domain/Session.cpp
+    src/domain/SessionSnapshot.cpp
+    src/domain/SessionRouting.cpp
+    src/domain/Track.cpp
+    src/domain/PlacedClip.cpp
+    src/domain/AudioClip.cpp
+    src/domain/AudioMixdownProjectSettings.cpp
+    src/io/AudioFileLoader.cpp
+    src/io/MonoWavFileWriter.cpp
+    src/io/ProjectFile.cpp
+    src/diagnostics/ProjectLoadDiagnosticLog.cpp
+    src/diagnostics/UndoDiagnosticFileLog.cpp
+    src/transport/Transport.cpp
+    src/ui/UiLayoutSettingsStore.cpp)
+target_include_directories(WindowPlacementGroupsFocusedTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_definitions(WindowPlacementGroupsFocusedTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+    JUCE_PLUGINHOST_VST3=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+target_link_libraries(WindowPlacementGroupsFocusedTests
+    PRIVATE
+        juce::juce_audio_basics
+        juce::juce_audio_formats
+        juce::juce_audio_devices
+        juce::juce_audio_processors
+        juce::juce_cryptography
         juce::juce_gui_basics
         juce::juce_events
         juce::juce_recommended_config_flags

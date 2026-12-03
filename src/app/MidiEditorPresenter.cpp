@@ -343,7 +343,11 @@ bool MidiEditorPresenter::reconcileOpenCohort(const juce::String& detachReasonIf
         return false;
     }
     midiEditorOpenedForInstrumentTrackId_ = active.trackId;
-    alignInstrumentClipSelectionForMidiEditor(*ctl, active.clipId);
+    // No arrangement selection change here. This runs after every arrangement / instrument edit
+    // and after undo / redo; the edit (Paste, Move, Delete) or the undo step's own selection
+    // restore owns the selection. Re-selecting the editor's event here used to put the copied
+    // source back into the selection right after a Paste, so the next paste, delete or
+    // double-click acted on the old event. Only an explicit open aligns the selection.
     wireMidiEditorForOpenClip(active.trackId, clip);
     publishOpenCohortToWindow(nullptr);
     if constexpr (undo_diagnostic::kUndoDiag)
@@ -533,6 +537,9 @@ void MidiEditorPresenter::openMidiEditorForInstrumentClips(
     midiEditorWindow_.reset();
     windowHost_ = windowHost;
     midiEditorWindow_ = std::make_unique<ExperimentalMidiEditorWindow>(*windowHost);
+    midiEditorWindow_->setKeepOnTopOwnerProvider(keepOnTopOwnerProvider_);
+    midiEditorWindow_->onKeepOnTopChangedByUser = [this](const bool on) { keepOnTop_ = on; };
+    midiEditorWindow_->setKeepOnTop(keepOnTop_);
     wireMidiEditorForOpenClip(active.trackId, active.clip);
     publishOpenCohortToWindow(nullptr);
     midiEditorWindow_->refreshArrangementSnapMirrorFromSession();
@@ -661,9 +668,30 @@ void MidiEditorPresenter::rememberMidiEditorWindowBoundsIfWindowExists() noexcep
     midiEditorUiStateMemoTrackId_ = midiEditorOpenedForInstrumentTrackId_;
 }
 
+void MidiEditorPresenter::setKeepOnTop(const bool on) noexcept
+{
+    keepOnTop_ = on;
+    if (midiEditorWindow_ != nullptr)
+    {
+        midiEditorWindow_->setKeepOnTop(on);
+    }
+}
+
+void MidiEditorPresenter::setKeepOnTopOwnerProvider(std::function<juce::Component*()> provider)
+{
+    keepOnTopOwnerProvider_ = std::move(provider);
+    if (midiEditorWindow_ != nullptr)
+    {
+        midiEditorWindow_->setKeepOnTopOwnerProvider(keepOnTopOwnerProvider_);
+    }
+}
+
 void MidiEditorPresenter::setMidiEditorWindowBoundsFromLoadedProject(
     const ProjectFileV1& projectFile) noexcept
 {
+    // Keep on top comes with the project / active group even when the editor was closed
+    // (`midiEditorWorkspace.open` false); absent = off. Applied when the editor opens later.
+    setKeepOnTop(projectFile.midiEditorWorkspace.keepOnTop);
     if (projectFile.hasMidiEditorWindowBounds)
     {
         midiEditorWindowBoundsMemo_ = projectFile.midiEditorWindowBounds;
@@ -720,6 +748,7 @@ MidiEditorPresenter::getMidiEditorWorkspaceForProjectSave() noexcept
     ws.topVisibleMidiPitch = midiEditorUiStateMemo_.topVisibleMidiPitch;
     ws.velocityLaneHeight = midiEditorUiStateMemo_.velocityLaneHeight;
     ws.rowLabelMode = midiEditorUiStateMemo_.rowLabelMode;
+    ws.keepOnTop = keepOnTop_;
     return ws;
 }
 
@@ -780,6 +809,75 @@ void MidiEditorPresenter::tryRestoreMidiEditorWorkspaceAfterProjectLoad(
     {
         appendProjectLoadDiagnosticLine("load: MIDI editor restore did not open a window");
     }
+}
+
+void MidiEditorPresenter::applyWindowPlacementGroup(const ProjectFileMainWindowBoundsV1* const bounds,
+                                                    const ProjectFileMidiEditorWorkspaceV1* const workspace) noexcept
+{
+    if (bounds != nullptr)
+    {
+        midiEditorWindowBoundsMemo_ = *bounds;
+    }
+    if (workspace != nullptr)
+    {
+        // The target group's Keep on top, whether or not the editor is shown (never opens it).
+        setKeepOnTop(workspace->keepOnTop);
+    }
+    const auto applyBoundsToExistingWindow = [this, bounds]() noexcept {
+        if (bounds != nullptr && midiEditorWindow_ != nullptr)
+        {
+            (void)applyProjectWindowBoundsClamped(*midiEditorWindow_, *bounds);
+        }
+    };
+    if (workspace == nullptr)
+    {
+        applyBoundsToExistingWindow();
+        return;
+    }
+    if (!workspace->open)
+    {
+        applyBoundsToExistingWindow();
+        if (midiEditorWindow_ != nullptr && midiEditorWindow_->isVisible())
+        {
+            midiEditorWindow_->closeButtonPressed();
+        }
+        return;
+    }
+    const auto tid = static_cast<TrackId>(workspace->instrumentTrackId);
+    const auto clipId = static_cast<InstrumentMidiClipId>(workspace->clipId);
+    InstrumentTrackController* const ctl = (tid != 0 && callbacks_.getInstrumentControllerForTrack != nullptr)
+                                               ? callbacks_.getInstrumentControllerForTrack(tid)
+                                               : nullptr;
+    if (ctl == nullptr || clipId == 0 || ctl->getClipById(clipId) == nullptr)
+    {
+        // The group's event (or its track) no longer exists: never resurrect it.
+        juce::Logger::writeToLog("[WindowPlacementGroups] MIDI editor event track=" + juce::String(workspace->instrumentTrackId)
+                                 + " clip=" + juce::String(workspace->clipId) + " missing; editor left as it is");
+        applyBoundsToExistingWindow();
+        return;
+    }
+    const bool sameEventShown = midiEditorWindow_ != nullptr && midiEditorWindow_->isVisible()
+                                && midiEditorOpenedForInstrumentTrackId_.has_value()
+                                && *midiEditorOpenedForInstrumentTrackId_ == tid
+                                && midiEditorWindow_->getBoundInstrumentClipId().has_value()
+                                && *midiEditorWindow_->getBoundInstrumentClipId() == static_cast<std::uint64_t>(clipId);
+    if (sameEventShown)
+    {
+        applyBoundsToExistingWindow();
+        return;
+    }
+    midiEditorUiStateMemo_.topVisibleMidiPitch = workspace->topVisibleMidiPitch;
+    midiEditorUiStateMemo_.velocityLaneHeight = workspace->velocityLaneHeight;
+    midiEditorUiStateMemo_.rowLabelMode = workspace->rowLabelMode;
+    midiEditorUiStateMemoTrackId_ = tid;
+    // `openMidiEditorForInstrumentClip` remembers the live window's bounds first; restore the
+    // group's bounds into the memo afterwards so the new window gets them.
+    const std::optional<ProjectFileMainWindowBoundsV1> wanted = midiEditorWindowBoundsMemo_;
+    if (midiEditorWindow_ != nullptr && wanted.has_value())
+    {
+        (void)applyProjectWindowBoundsClamped(*midiEditorWindow_, *wanted);
+    }
+    openMidiEditorForInstrumentClip(tid, clipId);
 }
 
 void MidiEditorPresenter::resetWindowAndBookingIfOpenOnTrack(const TrackId tid) noexcept

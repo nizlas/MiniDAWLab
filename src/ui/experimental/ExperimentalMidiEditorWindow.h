@@ -145,10 +145,33 @@ public:
     /// Phase B.1 focus-loss safety: deactivation releases previews still waiting for Mouse Up.
     void activeWindowStatusChanged() override;
 
+    // --- Keep on top (window order only; `ui/WindowOwnership.h`) --------------------------------
+    /// On: this window stays in front of the window `setKeepOnTopOwnerProvider` returns (DAL's main
+    /// window) while that window is used; it is NOT globally on top of other programs. Off: a
+    /// normal window. Never changes the bound event, selection, zoom, scroll, position or size, and
+    /// never shows, activates or focuses the window. Updates the pin button.
+    void setKeepOnTop(bool on);
+    [[nodiscard]] bool isKeepOnTop() const noexcept { return keepOnTop_; }
+    void setKeepOnTopOwnerProvider(std::function<juce::Component*()> provider);
+    /// The user clicked the pin (the presenter remembers the state for the project / groups).
+    std::function<void(bool)> onKeepOnTopChangedByUser;
+    /// True when the native relation is in place (tests).
+    [[nodiscard]] bool isKeptInFrontOfOwnerNatively();
+    /// Re-applies the relation when the window gets a new native peer.
+    void addToDesktop(int windowStyleFlags, void* nativeWindowToAttachTo = nullptr) override;
+    /// Settles the order when the window is shown again.
+    void visibilityChanged() override;
+    /// The pin button in the toolbar (tests).
+    [[nodiscard]] juce::Button* keepOnTopButtonForTests();
+
 private:
     class Body;
 
+    void applyKeepOnTopOwnership();
+
     ExperimentalInstrumentHost& host_;
+    bool keepOnTop_ = false;
+    std::function<juce::Component*()> keepOnTopOwnerProvider_;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ExperimentalMidiEditorWindow)
 };

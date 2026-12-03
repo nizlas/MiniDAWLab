@@ -7,6 +7,7 @@
 // =============================================================================
 
 #include "diagnostics/ExperimentalPlaybackRoutingLog.h"
+#include "io/AppDataDirectory.h"
 
 #include <juce_core/juce_core.h>
 
@@ -15,8 +16,7 @@ namespace
 #if MINIDAW_DIAG_PLAYBACK_ROUTING
 [[nodiscard]] juce::File getExperimentalPlaybackRoutingLogFile()
 {
-    return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-        .getChildFile("MiniDAWLab")
+    return miniDawAppDataDirectory()
         .getChildFile("experimental-playback-routing.log");
 }
 

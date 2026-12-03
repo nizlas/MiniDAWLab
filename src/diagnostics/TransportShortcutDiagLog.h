@@ -10,6 +10,7 @@
 // =============================================================================
 
 #include "diagnostics/DiagnosticBuildFlags.h"
+#include "io/AppDataDirectory.h"
 
 #include <juce_core/juce_core.h>
 
@@ -22,8 +23,7 @@ inline void appendLine(const juce::String& message)
 {
     try
     {
-        const juce::File f = juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory)
-                                 .getChildFile("MiniDAWLab")
+        const juce::File f = miniDawAppDataDirectory()
                                  .getChildFile("transport-shortcut.log");
         if (!f.getParentDirectory().isDirectory())
         {
