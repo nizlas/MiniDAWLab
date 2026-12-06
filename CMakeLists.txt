@@ -844,6 +844,9 @@ juce_generate_juce_header(InsertSilenceFocusedTests)
 juce_add_console_app(MidiEditorRebindFocusedTests PRODUCT_NAME "MidiEditorRebindFocusedTests")
 target_sources(MidiEditorRebindFocusedTests PRIVATE
     tests/selftest/MidiEditorRebindFocusedTestsMain.cpp
+    src/app/ArrangementEventMerge.cpp
+    src/app/ArrangementMergeCoordinator.cpp
+    src/io/ProjectAudioImport.cpp
     src/app/InsertSilenceCommand.cpp
     src/app/WindowPlacementGroups.cpp
     src/app/WindowPlacementGroupsCoordinator.cpp
@@ -940,6 +943,7 @@ juce_generate_juce_header(MidiEditorRebindFocusedTests)
 juce_add_console_app(EventMergeFocusedTests PRODUCT_NAME "EventMergeFocusedTests")
 target_sources(EventMergeFocusedTests PRIVATE
     tests/selftest/EventMergeFocusedTestsMain.cpp
+    src/io/InstrumentMidiClipExport.cpp
     src/app/ArrangementEventMerge.cpp
     src/app/ArrangementMergeCoordinator.cpp
     src/app/ArrangementEventSelectionCoordinator.cpp

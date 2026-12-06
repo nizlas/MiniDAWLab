@@ -63,6 +63,9 @@ public:
         std::function<void()> refreshAfterEdit;
         /// Asynchronous message to the user (an alert in the app; captured by tests).
         std::function<void(const juce::String& title, const juce::String& message)> showMessage;
+        /// MIDI merge only, inside the undo step right after the clips were replaced: an open MIDI
+        /// editor showing one of `oldIds` re-binds to `newId` (MidiEditorPresenter).
+        std::function<void(TrackId, const std::vector<std::uint64_t>& oldIds, std::uint64_t newId)> onMidiClipsReplaced;
     };
 
     /// Menu text and state of "Merge events" for the current arrangement selection.

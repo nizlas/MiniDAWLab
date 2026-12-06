@@ -322,6 +322,10 @@ void ArrangementMergeCoordinator::mergeMidiSelection(const arrangement_merge::Me
         {
             return false;
         }
+        if (callbacks_.onMidiClipsReplaced)
+        {
+            callbacks_.onMidiClipsReplaced(target.trackId, target.eventIds, newId);
+        }
         if (callbacks_.noteArrangementSelectionUndo)
         {
             ArrangementSelectionUndoSides sides;

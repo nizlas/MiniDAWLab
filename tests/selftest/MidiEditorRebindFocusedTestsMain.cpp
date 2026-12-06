@@ -14,6 +14,7 @@
 #include "app/InstrumentMusicalUndoSnapshot.h"
 #include "app/InstrumentRuntimeCoordinator.h"
 #include "app/InstrumentTimelineRowCoordinator.h"
+#include "app/ArrangementMergeCoordinator.h"
 #include "app/InsertSilenceCommand.h"
 #include "app/WindowPlacementGroupsCoordinator.h"
 #include "io/ProjectFile.h"
@@ -1075,6 +1076,68 @@ void testKeepOnTop()
     }
     h.editorWindow.reset(); // the editor goes before its owner
 }
+
+// -----------------------------------------------------------------------------
+// Merge events with the MIDI editor open on one of the merged events: the editor re-binds to the
+// merged event; undo re-binds to the original halves, redo to the merged event again.
+// -----------------------------------------------------------------------------
+void testMergeWithEditorOpen()
+{
+    Harness h;
+    std::vector<juce::String> messages;
+    ArrangementMergeCoordinator::Callbacks mc;
+    mc.isEditBlocked = [] { return false; };
+    mc.executeUndoableArrangementEdit = [&h](const juce::String& label, std::function<bool()> mutator) {
+        h.undo->executeUndoableArrangementEdit(label, std::move(mutator));
+    };
+    mc.getMidiClipControllerForTrack = [&h](const TrackId t) { return h.runtime->getMidiClipControllerForTrack(t); };
+    mc.noteArrangementSelectionUndo = [&h](ArrangementSelectionUndoSides s) { h.undo->noteArrangementSelectionForCurrentEdit(std::move(s)); };
+    mc.refreshAfterEdit = [&h] { h.lanes->syncTracksFromSession(); };
+    mc.showMessage = [&messages](const juce::String&, const juce::String& text) { messages.push_back(text); };
+    mc.onMidiClipsReplaced = [&h](const TrackId tid, const std::vector<std::uint64_t>& oldIds, const std::uint64_t newId) {
+        h.presenter->noteMidiClipsReplaced(tid, oldIds, newId);
+    };
+    ArrangementMergeCoordinator merge(h.session, *h.lanes, std::move(mc));
+
+    // Scissors, then move the right half apart by a sample offset that is not a whole tick.
+    const InstrumentMidiClipId whole = addBeat(h, h.trackA, 0, "Beat");
+    h.undo->executeUndoableInstrumentEdit("Split MIDI clip", [&] { return h.ctl(h.trackA).splitInstrumentMidiClip(whole, 48013); });
+    InstrumentMidiClipId right = 0;
+    for (const auto& c : h.ctl(h.trackA).getClips())
+    {
+        right = c->id != whole ? c->id : right;
+    }
+    h.undo->executeUndoableInstrumentEdit("Move MIDI clip", [&] { return h.ctl(h.trackA).shiftInstrumentMidiClipsByDelta({ right }, 30011); });
+    h.presenter->openMidiEditorForInstrumentClip(h.trackA, whole);
+    pump(30);
+    expect(h.roll() != nullptr && MidiEditorProductionFlowAccess::activeClip(*h.roll()) == h.ctl(h.trackA).getClipById(whole),
+           "merge + editor: the editor is open on the left half");
+
+    h.lanes->setArrangementEventSelection({ { ArrangementEventKind::MidiClip, h.trackA, whole },
+                                            { ArrangementEventKind::MidiClip, h.trackA, right } });
+    merge.mergeSelectedEvents();
+    pump(30);
+    expect(messages.empty() && h.ctl(h.trackA).getClips().size() == 1, "merge + editor: the split, moved halves merge");
+    const InstrumentMidiClipId mergedId = h.ctl(h.trackA).getClips().empty() ? 0 : h.ctl(h.trackA).getClips().front()->id;
+    expect(h.editorWindow != nullptr && h.editorWindow->isVisible()
+               && h.editorWindow->getBoundInstrumentClipId() == std::optional<std::uint64_t>(mergedId) && h.roll() != nullptr
+               && MidiEditorProductionFlowAccess::activeClip(*h.roll()) == h.ctl(h.trackA).getClipById(mergedId),
+           "merge + editor: the open editor shows the merged event");
+
+    h.undo->invokeUndoFromWindowShortcut();
+    pump(30);
+    expect(h.ctl(h.trackA).getClips().size() == 2 && h.editorWindow != nullptr
+               && h.editorWindow->getBoundInstrumentClipId() == std::optional<std::uint64_t>(whole) && h.roll() != nullptr
+               && MidiEditorProductionFlowAccess::activeClip(*h.roll()) == h.ctl(h.trackA).getClipById(whole),
+           "merge + editor: undo re-binds the editor to the original half");
+
+    h.undo->invokeRedoFromWindowShortcut();
+    pump(30);
+    expect(h.ctl(h.trackA).getClips().size() == 1 && h.editorWindow != nullptr
+               && h.editorWindow->getBoundInstrumentClipId() == std::optional<std::uint64_t>(mergedId) && h.roll() != nullptr
+               && MidiEditorProductionFlowAccess::activeClip(*h.roll()) == h.ctl(h.trackA).getClipById(mergedId),
+           "merge + editor: redo re-binds the editor to the merged event");
+}
 } // namespace
 
 bool isStabilityTestModeActive() noexcept
@@ -1108,6 +1171,7 @@ int main(int argc, char** argv)
     testPlacementGroupEditor();
     testInsertSilenceWithEditorOpen();
     testKeepOnTop();
+    testMergeWithEditorOpen();
     std::printf("%d checks, %d failure(s)\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

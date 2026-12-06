@@ -113,7 +113,17 @@ InstrumentMidiClipExportResult buildInstrumentMidiClipMidiFile(const InstrumentM
 
     juce::MidiFile& midiFile = outMidiFile;
     midiFile.clear();
-    midiFile.setTicksPerQuarterNote(tpq);
+    // A Standard MIDI File stores its division in 15 bits (at most 32767 ticks per quarter). A
+    // clip with a finer resolution (a merged event keeps sample-exact timing with a fine PPQ) is
+    // written at 30720 PPQ (32 x 960): every tick is rescaled and rounded to the nearest file tick,
+    // which is finer than 0.05 ms at any supported tempo. The stored clip is not changed.
+    constexpr int kSmfMaxTicksPerQuarter = 32767;
+    constexpr int kSmfRescaledTicksPerQuarter = 30720;
+    const int fileTpq = tpq <= kSmfMaxTicksPerQuarter ? tpq : kSmfRescaledTicksPerQuarter;
+    const auto fileTick = [tpq, fileTpq](const std::int64_t tick) -> double {
+        return fileTpq == tpq ? (double)tick : (double)std::llround((double)tick * (double)fileTpq / (double)tpq);
+    };
+    midiFile.setTicksPerQuarterNote(fileTpq);
 
     // Track 0: conductor — tempo + simple 4/4 for DAWs that expect a time signature.
     juce::MidiMessageSequence conductor;
@@ -168,7 +178,7 @@ InstrumentMidiClipExportResult buildInstrumentMidiClipMidiFile(const InstrumentM
                 {
                     auto cc = juce::MidiMessage::controllerEvent(effCh, (int)e.controller,
                                                                  (int)e.value)
-                                  .withTimeStamp((double)e.tick);
+                                  .withTimeStamp(fileTick(e.tick));
                     noteTrack.addEvent(cc);
                     ++ccCount;
                 }
@@ -188,7 +198,7 @@ InstrumentMidiClipExportResult buildInstrumentMidiClipMidiFile(const InstrumentM
                 const int effCh = midi_channel_diag::effectiveChannel((int)p.channel,
                                                                       sourceTrackMidiOutputChannel);
                 noteTrack.addEvent(juce::MidiMessage::pitchWheel(effCh, juce::jlimit(0, kMidiPitchBendMax, p.value))
-                                       .withTimeStamp((double)p.startTick));
+                                       .withTimeStamp(fileTick(p.startTick)));
                 ++pbCount;
             }
             result.pitchBendEventsExported = pbCount;
@@ -197,14 +207,15 @@ InstrumentMidiClipExportResult buildInstrumentMidiClipMidiFile(const InstrumentM
         for (const auto& n : notes)
         {
             const int ch = juce::jlimit(1, 16, n.channel);
+            const double onTick = fileTick(n.startTick);
+            const double offTick = juce::jmax(onTick + 1.0, fileTick(n.endTick)); // never zero length
             auto on =
-                juce::MidiMessage::noteOn(ch, n.midiNote, (juce::uint8)n.velocity).withTimeStamp(
-                    (double)n.startTick);
+                juce::MidiMessage::noteOn(ch, n.midiNote, (juce::uint8)n.velocity).withTimeStamp(onTick);
             noteTrack.addEvent(on);
             // True Note Off (status 0x8n) with the stored release velocity — never the
             // "Note On velocity 0" shorthand, which cannot carry off velocity.
             auto off = juce::MidiMessage::noteOff(ch, n.midiNote, (juce::uint8)n.offVelocity)
-                           .withTimeStamp((double)n.endTick);
+                           .withTimeStamp(offTick);
             noteTrack.addEvent(off);
         }
     }

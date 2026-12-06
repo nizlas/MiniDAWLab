@@ -1787,6 +1787,13 @@ public:
             trackLanesView.repaint();
             inspectorView_.refreshFromSession();
         };
+        mergeCallbacks.onMidiClipsReplaced
+            = [this](const TrackId tid, const std::vector<std::uint64_t>& oldIds, const std::uint64_t newId) {
+                  if (midiEditorPresenter_ != nullptr)
+                  {
+                      midiEditorPresenter_->noteMidiClipsReplaced(tid, oldIds, newId);
+                  }
+              };
         mergeCallbacks.showMessage = [](const juce::String& title, const juce::String& text) {
             juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, title, text);
         };
