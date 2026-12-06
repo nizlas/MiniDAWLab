@@ -7,6 +7,7 @@
 #include "ui/experimental/ExperimentalMidiPitchBend.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <optional>
 #include <tuple>
@@ -487,18 +488,22 @@ MidiMergeResult buildMergedMidiClip(const std::vector<const InstrumentMidiClip*>
         return result;
     }
 
-    // One tempo and PPQ: ticks of the merged clip must mean the same time for every source.
+    // One tempo: ticks of the merged clip must mean the same time for every source. (Clips follow
+    // the project tempo, so this only refuses inconsistent data.) The sources' PPQ may differ: the
+    // merged clip is rebuilt from the baked samples and gets its own PPQ below.
     const auto bpmOf = [](const InstrumentMidiClip& c) { return c.pattern.bpm > 0.0 ? c.pattern.bpm : 120.0; };
     const double bpm = bpmOf(*selectedStack.front());
-    const int tpq = experimentalEffectiveTicksPerQuarter(selectedStack.front()->pattern);
+    const int sourceTpq = experimentalEffectiveTicksPerQuarter(selectedStack.front()->pattern);
+    bool uniformSourceTpq = true;
     const InstrumentMidiClip* earliest = selectedStack.front();
     for (const InstrumentMidiClip* c : selectedStack)
     {
-        if (bpmOf(*c) != bpm || experimentalEffectiveTicksPerQuarter(c->pattern) != tpq)
+        if (bpmOf(*c) != bpm)
         {
-            result.reason = "The selected MIDI events use different tempo or PPQ settings. Nothing was merged.";
+            result.reason = "The selected MIDI events use different tempo settings. Nothing was merged.";
             return result;
         }
+        uniformSourceTpq = uniformSourceTpq && experimentalEffectiveTicksPerQuarter(c->pattern) == sourceTpq;
         if (c->startSamples < earliest->startSamples)
         {
             earliest = c;
@@ -510,60 +515,90 @@ MidiMergeResult buildMergedMidiClip(const std::vector<const InstrumentMidiClip*>
     InstrumentTrackRenderSnapshot before;
     InstrumentTrackController::bakeLayeredClipEvents(clipsBottomToTop, sr, kTrackMidiOutputChannelAny, before);
 
-    // The merged clip's tick 0: one of the sources' anchors, so source positions stay on its grid.
+    // The merged clip's tick 0: one of the sources' anchors (or the merged start).
     std::vector<std::int64_t> anchors;
     for (const InstrumentMidiClip* c : selectedStack)
     {
         anchors.push_back(c->timelineAnchorSamples);
     }
+    anchors.push_back(target.startSamples);
     std::sort(anchors.begin(), anchors.end());
     anchors.erase(std::unique(anchors.begin(), anchors.end()), anchors.end());
 
-    MidiMergeResult firstFailure;
-    for (const std::int64_t anchor : anchors)
+    // Tick resolutions to try, coarsest first. A split keeps both halves on one anchor, but moving
+    // one half shifts its anchor by any number of SAMPLES, so its notes can lie between the ticks
+    // of every source grid (at 120 BPM / 48 kHz / 960 PPQ a tick is 25 samples). The merged clip
+    // therefore may get a finer PPQ: multiples of 960 (so bar / beat / sixteenth / editor length
+    // units stay whole ticks) up to the first one with at most one sample per tick, where every
+    // sample position is reachable by some tick (`ticksToRelativeSamples` rounds; with steps of at
+    // most one sample, no sample is skipped). The first grid on which the merged clip bakes to
+    // exactly the same events as before wins, so an ordinary merge keeps the source PPQ.
+    std::vector<int> resolutions;
+    if (uniformSourceTpq)
     {
-        TickGrid grid;
-        grid.anchor = anchor;
-        grid.bpm = bpm;
-        grid.tpq = tpq;
-        grid.sr = sr;
-        MidiMergeResult candidate = buildForAnchor(*earliest, selectedBake, target, grid);
-        if (candidate.ok)
+        resolutions.push_back(sourceTpq);
+    }
+    const double samplesPerQuarter = sr * 60.0 / bpm;
+    const int maxMultiple = juce::jmax(1, (int)std::ceil(samplesPerQuarter / (double)kDefaultExperimentalTicksPerQuarter));
+    for (int k = 1; k <= maxMultiple; ++k)
+    {
+        const int candidateTpq = k * kDefaultExperimentalTicksPerQuarter;
+        if (std::find(resolutions.begin(), resolutions.end(), candidateTpq) == resolutions.end())
         {
-            candidate.insertIndexAfterRemoval = unselectedBelowTopmost;
-            InstrumentTrackRenderSnapshot after;
-            InstrumentTrackController::bakeLayeredClipEvents(
-                stackWithMerged(clipsBottomToTop, selected, candidate.merged, candidate.insertIndexAfterRemoval),
-                sr,
-                kTrackMidiOutputChannelAny,
-                after);
-            juce::String difference;
-            bool same = bakedEventsEquivalent(before, after, difference);
-            if (same && trackMidiOutputChannel != kTrackMidiOutputChannelAny)
+            resolutions.push_back(candidateTpq);
+        }
+    }
+
+    MidiMergeResult firstFailure;
+    for (const int tpq : resolutions)
+    {
+        for (const std::int64_t anchor : anchors)
+        {
+            TickGrid grid;
+            grid.anchor = anchor;
+            grid.bpm = bpm;
+            grid.tpq = tpq;
+            grid.sr = sr;
+            MidiMergeResult candidate = buildForAnchor(*earliest, selectedBake, target, grid);
+            if (candidate.ok)
             {
-                // A fixed output channel folds native channels together, which can reorder
-                // same-sample controller changes; compare what the instrument really receives.
-                InstrumentTrackRenderSnapshot beforeForced;
-                InstrumentTrackRenderSnapshot afterForced;
-                InstrumentTrackController::bakeLayeredClipEvents(clipsBottomToTop, sr, trackMidiOutputChannel, beforeForced);
+                candidate.insertIndexAfterRemoval = unselectedBelowTopmost;
+                InstrumentTrackRenderSnapshot after;
                 InstrumentTrackController::bakeLayeredClipEvents(
                     stackWithMerged(clipsBottomToTop, selected, candidate.merged, candidate.insertIndexAfterRemoval),
                     sr,
-                    trackMidiOutputChannel,
-                    afterForced);
-                same = bakedEventsEquivalent(beforeForced, afterForced, difference);
+                    kTrackMidiOutputChannelAny,
+                    after);
+                juce::String difference;
+                bool same = bakedEventsEquivalent(before, after, difference);
+                if (same && trackMidiOutputChannel != kTrackMidiOutputChannelAny)
+                {
+                    // A fixed output channel folds native channels together, which can reorder
+                    // same-sample controller changes; compare what the instrument really receives.
+                    InstrumentTrackRenderSnapshot beforeForced;
+                    InstrumentTrackRenderSnapshot afterForced;
+                    InstrumentTrackController::bakeLayeredClipEvents(clipsBottomToTop, sr, trackMidiOutputChannel, beforeForced);
+                    InstrumentTrackController::bakeLayeredClipEvents(
+                        stackWithMerged(clipsBottomToTop, selected, candidate.merged, candidate.insertIndexAfterRemoval),
+                        sr,
+                        trackMidiOutputChannel,
+                        afterForced);
+                    same = bakedEventsEquivalent(beforeForced, afterForced, difference);
+                }
+                if (same)
+                {
+                    return candidate;
+                }
+                candidate.ok = false;
+                candidate.reason = "The merged event would not play exactly like the selected events (" + difference
+                                   + "). Nothing was merged.";
             }
-            if (same)
+            // Keep the most telling reason: a playback difference outranks "between ticks", which
+            // a finer grid may still resolve.
+            if (firstFailure.reason.isEmpty() || candidate.reason.startsWith("The merged event would not play"))
             {
-                return candidate;
+                firstFailure = std::move(candidate);
             }
-            candidate.ok = false;
-            candidate.reason = "The merged event would not play exactly like the selected events (" + difference
-                               + "). Nothing was merged.";
-        }
-        if (firstFailure.reason.isEmpty())
-        {
-            firstFailure = std::move(candidate);
         }
     }
     firstFailure.ok = false;

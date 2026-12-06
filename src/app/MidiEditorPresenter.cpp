@@ -15,6 +15,7 @@
 #include "diagnostics/UndoDiagnosticFileLog.h"
 #include "ui/experimental/MidiEditorCohort.h"
 #include "ui/experimental/MidiEditorTitleStatus.h"
+#include <algorithm>
 
 namespace
 {
@@ -361,6 +362,90 @@ bool MidiEditorPresenter::reconcileOpenCohort(const juce::String& detachReasonIf
     return true;
 }
 
+void MidiEditorPresenter::noteMidiClipsReplaced(const TrackId trackId,
+                                                const std::vector<InstrumentMidiClipId>& oldIds,
+                                                const InstrumentMidiClipId newId)
+{
+    if (midiEditorWindow_ == nullptr || !midiEditorWindow_->isVisible() || !midiEditorOpenedForInstrumentTrackId_.has_value()
+        || *midiEditorOpenedForInstrumentTrackId_ != trackId || newId == 0)
+    {
+        return;
+    }
+    const auto isOld = [&oldIds](const InstrumentMidiClipId id) {
+        return std::find(oldIds.begin(), oldIds.end(), id) != oldIds.end();
+    };
+    const std::optional<std::uint64_t> bound = midiEditorWindow_->getBoundInstrumentClipId();
+    bool showsOld = bound.has_value() && isOld(static_cast<InstrumentMidiClipId>(*bound));
+    for (const auto& m : openCohort_)
+    {
+        showsOld = showsOld || (m.trackId == trackId && isOld(m.clipId));
+    }
+    if (!showsOld)
+    {
+        return;
+    }
+    ClipReplacement r;
+    r.trackId = trackId;
+    r.oldIds = oldIds;
+    r.activeOldId = bound.has_value() && isOld(static_cast<InstrumentMidiClipId>(*bound))
+                        ? static_cast<InstrumentMidiClipId>(*bound)
+                        : oldIds.front();
+    r.newId = newId;
+    clipReplacements_.push_back(std::move(r));
+    if (clipReplacements_.size() > 32)
+    {
+        clipReplacements_.erase(clipReplacements_.begin());
+    }
+    openMidiEditorForInstrumentClip(trackId, newId);
+}
+
+bool MidiEditorPresenter::rebindAcrossClipReplacement(const InstrumentMidiClipId missingBoundId)
+{
+    if (!midiEditorOpenedForInstrumentTrackId_.has_value() || callbacks_.getInstrumentControllerForTrack == nullptr)
+    {
+        return false;
+    }
+    const TrackId track = *midiEditorOpenedForInstrumentTrackId_;
+    InstrumentTrackController* ctl = callbacks_.getInstrumentControllerForTrack(track);
+    if (ctl == nullptr)
+    {
+        return false;
+    }
+    for (auto it = clipReplacements_.rbegin(); it != clipReplacements_.rend(); ++it)
+    {
+        if (it->trackId != track)
+        {
+            continue;
+        }
+        if (it->newId == missingBoundId)
+        {
+            // Undo of the merge: the original events are back.
+            std::vector<std::pair<TrackId, InstrumentMidiClipId>> members;
+            for (const InstrumentMidiClipId id : it->oldIds)
+            {
+                if (ctl->getClipById(id) == nullptr)
+                {
+                    return false;
+                }
+                members.emplace_back(track, id);
+            }
+            openMidiEditorForInstrumentClips(track, it->activeOldId, members);
+            return true;
+        }
+        if (std::find(it->oldIds.begin(), it->oldIds.end(), missingBoundId) != it->oldIds.end())
+        {
+            // Redo of the merge: the merged event is back.
+            if (ctl->getClipById(it->newId) == nullptr)
+            {
+                return false;
+            }
+            openMidiEditorForInstrumentClip(track, it->newId);
+            return true;
+        }
+    }
+    return false;
+}
+
 void MidiEditorPresenter::rebindAfterInstrumentMusicalUndo()
 {
     if (midiEditorWindow_.get() == nullptr)
@@ -368,6 +453,16 @@ void MidiEditorPresenter::rebindAfterInstrumentMusicalUndo()
         return;
     }
     const std::optional<std::uint64_t> idOpt = midiEditorWindow_->getBoundInstrumentClipId();
+    if (idOpt.has_value() && *idOpt != 0 && midiEditorOpenedForInstrumentTrackId_.has_value()
+        && callbacks_.getInstrumentControllerForTrack != nullptr)
+    {
+        InstrumentTrackController* ctl = callbacks_.getInstrumentControllerForTrack(*midiEditorOpenedForInstrumentTrackId_);
+        if (ctl != nullptr && ctl->getClipById(static_cast<InstrumentMidiClipId>(*idOpt)) == nullptr
+            && rebindAcrossClipReplacement(static_cast<InstrumentMidiClipId>(*idOpt)))
+        {
+            return; // undo / redo of a merge the editor followed
+        }
+    }
     if (!idOpt.has_value() || *idOpt == 0)
     {
         if constexpr (undo_diagnostic::kUndoDiag)

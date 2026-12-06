@@ -16,6 +16,7 @@
 #include "app/UndoRedoCoordinator.h"
 #include "audio/LatencySettingsStore.h"
 #include "diagnostics/StabilityScenarioRunner.h"
+#include "domain/ArrangementMusicalSnap.h"
 #include "domain/AudioClip.h"
 #include "domain/EventAmplitude.h"
 #include "domain/Session.h"
@@ -24,6 +25,7 @@
 #include "engine/RecorderService.h"
 #include "instruments/InstrumentTrackController.h"
 #include "io/AudioFileLoader.h"
+#include "io/InstrumentMidiClipExport.h"
 #include "io/AudioWaveformCache.h"
 #include "io/ProjectFile.h"
 #include "plugins/ExperimentalInstrumentHost.h"
@@ -910,18 +912,20 @@ void testMidiMerge(Harness& h)
     selectMidi(h, tid, { p, q });
     h.messages.clear();
     h.merge->mergeSelectedEvents();
-    expect(!h.messages.empty() && h.messages.back().contains("between the MIDI ticks"),
-           "a cut that is not on the tick grid refuses the merge with the reason");
-    expect(h.undo->undoStackSizeForDiagnostics() == undoOff && ctl->getClips().size() == 2
-               && bakeSame(bakeOff, ctl->loadRenderSnapshotForAudioThread()) && h.selection().size() == 2,
-           "the refused MIDI merge changes nothing");
+    // A window end between the source ticks (a note cut at sample 24013) used to be refused; the
+    // merged clip now takes a finer PPQ and keeps that note-off sample exactly.
+    expect(h.messages.empty() && h.undo->undoStackSizeForDiagnostics() == undoOff + 1 && ctl->getClips().size() == 1
+               && bakeSame(bakeOff, ctl->loadRenderSnapshotForAudioThread()),
+           "a cut between the source ticks merges and keeps every MIDI event at the same sample");
     clearClips(*ctl);
     const InstrumentMidiClipId r1 = addMidi(*ctl, 0, 0, 24000, { note(60, 0, 100) });
     const InstrumentMidiClipId r2 = addMidi(*ctl, 24000, 24000, 24000, { note(60, 0, 100) }, {}, {}, 480);
+    const auto bakePpq = ctl->loadRenderSnapshotForAudioThread();
     selectMidi(h, tid, { r1, r2 });
     h.messages.clear();
     h.merge->mergeSelectedEvents();
-    expect(!h.messages.empty() && h.messages.back().contains("different tempo or PPQ"), "different PPQ is refused");
+    expect(h.messages.empty() && ctl->getClips().size() == 1 && bakeSame(bakePpq, ctl->loadRenderSnapshotForAudioThread()),
+           "events with different PPQ merge (the merged clip is rebuilt from the baked samples)");
 
     // ---- Sustain held into a cover that never releases it: not representable → refused ----
     clearClips(*ctl);
@@ -998,6 +1002,341 @@ bool isStabilityTestModeActive() noexcept
     return false;
 }
 
+
+// -----------------------------------------------------------------------------
+// Scissors -> move apart -> Merge events (the reported refusal): the moved half's anchor is off
+// the source tick grid. Compared against an independent sample-domain reference.
+// -----------------------------------------------------------------------------
+struct Seg
+{
+    std::int64_t on = 0;
+    std::int64_t off = 0;
+    int note = 0;
+    int ch = 0;
+    int vel = 0;
+    friend bool operator<(const Seg& a, const Seg& b)
+    {
+        return std::tie(a.on, a.off, a.note, a.ch, a.vel) < std::tie(b.on, b.off, b.note, b.ch, b.vel);
+    }
+    friend bool operator==(const Seg& a, const Seg& b) { return !(a < b) && !(b < a); }
+};
+
+std::vector<Seg> segsOf(const InstrumentTrackRenderSnapshot& s)
+{
+    std::vector<Seg> v;
+    for (const auto& n : s.notes)
+    {
+        v.push_back({ n.absSample, n.noteOffAbsSample, n.midiNote, n.midiChannel, n.velocity });
+    }
+    std::sort(v.begin(), v.end());
+    return v;
+}
+
+/// Independent reference of the scissors + move rule in samples (no tick conversion): a segment
+/// whose note-on lies before the cut stays and ends at the cut at the latest; one at or after the
+/// cut moves by `delta` with the right half's window.
+std::vector<Seg> splitMoveReference(const std::vector<Seg>& in, const std::int64_t cut, const std::int64_t delta)
+{
+    std::vector<Seg> out;
+    for (Seg s : in)
+    {
+        if (s.on < cut)
+        {
+            s.off = juce::jmin(s.off, cut);
+        }
+        else
+        {
+            s.on += delta;
+            s.off += delta;
+        }
+        out.push_back(s);
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+/// Note-on samples of a 960-or-other-PPQ pattern from first principles (long double, not the
+/// engine's helper): anchor + round(tick * 60 * sr / (bpm * ppq)).
+std::int64_t referenceOnSample(const std::int64_t anchor, const std::int64_t tick, const double bpm, const int ppq, const double sr)
+{
+    const long double s = (long double)tick * 60.0L * (long double)sr / ((long double)bpm * (long double)ppq);
+    return anchor + (std::int64_t)std::llround((double)s);
+}
+
+void splitMoveMergeScenario(Harness& h, const TrackId tid, InstrumentTrackController& ctl, const double sr, const double bpm,
+                            const bool snapOn, const int ppq, const char* label)
+{
+    clearClips(ctl);
+    ctl.setTimelineSampleRate(sr);
+    h.session.setProjectBpm(bpm);
+    SnapSettings snap;
+    snap.enabled = snapOn;
+    snap.resolution = SnapResolution::Straight_1_16;
+    h.session.setArrangementSnapSettings(snap);
+    const auto snapped = [&](const std::int64_t s) {
+        return snapSampleToGridIfEnabled(s, h.session.getArrangementSnapSettings(), h.session.getProjectMusicalTime(), sr);
+    };
+    const int q = ppq; // ticks per quarter of the source clip
+    const std::int64_t start = (std::int64_t)std::llround(64.0 * sr); // about 64 s into the project
+    const std::int64_t length = (std::int64_t)std::llround(4.0 * 4.0 * 60.0 / bpm * sr); // 4 bars of 4/4
+    // A drum pattern: eighths on 36 / 38 / 42 across all channels used, varied velocities, one long
+    // note across the cut, sustain down before the cut and up after it, a CC7 ramp, pitch bend.
+    std::vector<TimelineMidiNote> notes;
+    for (int i = 0; i < 28; ++i)
+    {
+        notes.push_back(note(i % 3 == 0 ? 36 : (i % 3 == 1 ? 38 : 42), (std::int64_t)i * q / 2, q / 4, i % 2 == 0 ? 10 : 1, 60 + i));
+    }
+    notes.push_back(note(49, (std::int64_t)q * 5 + q / 3, q * 3)); // crosses the cut
+    const InstrumentMidiClipId whole = addMidi(ctl, start, start, length, notes,
+                                               { cc((std::int64_t)q * 5, 64, 127), cc((std::int64_t)q * 9, 64, 0),
+                                                 cc(0, 7, 40, true), cc((std::int64_t)q * 12, 7, 110) },
+                                               {}, ppq);
+    if (InstrumentMidiClip* c = ctl.getClipById(whole))
+    {
+        c->pattern.bpm = bpm;
+        MidiPitchBendPoint pb;
+        pb.startTick = (std::int64_t)q * 7;
+        pb.value = 11000;
+        c->pattern.pitchBendPoints = { pb };
+        ctl.notifyClipPatternMutated(whole);
+    }
+    const auto bakeWhole = ctl.loadRenderSnapshotForAudioThread();
+    // The source bake matches the first-principles positions (guards the reference itself).
+    bool refOk = true;
+    for (const auto& n : ctl.getClipById(whole)->pattern.timelineNotes)
+    {
+        // Exact rational position tick * 60 * sr / (bpm * ppq) (integer tempo and rate here): the
+        // nearest sample, or either neighbour when it lies exactly half-way (the engine's double
+        // arithmetic may resolve an exact tie either way).
+        const std::int64_t num = n.startTick * 60 * (std::int64_t)sr;
+        const std::int64_t den = (std::int64_t)bpm * q;
+        const std::int64_t floorS = num / den;
+        const std::int64_t rem2 = 2 * (num % den);
+        bool found = false;
+        for (const auto& s : bakeWhole->notes)
+        {
+            const std::int64_t rel = s.absSample - start;
+            const bool exact = rem2 < den ? rel == floorS : (rem2 > den ? rel == floorS + 1 : (rel == floorS || rel == floorS + 1));
+            found = found || (exact && s.midiNote == n.midiNote);
+        }
+        if (!found && refOk)
+        {
+            std::int64_t nearest = -1;
+            for (const auto& s : bakeWhole->notes)
+            {
+                if (s.midiNote == n.midiNote && (nearest < 0 || std::llabs(s.absSample - start - floorS) < std::llabs(nearest - floorS)))
+                {
+                    nearest = s.absSample - start;
+                }
+            }
+            std::printf("       diag %s: tick %lld exact %lld + %lld/%lld, engine %lld\n", label, (long long)n.startTick,
+                        (long long)floorS, (long long)(num % den), (long long)den, (long long)nearest);
+        }
+        refOk = refOk && found;
+    }
+    expect(refOk, (juce::String(label) + ": source notes sit where the independent formula puts them").toRawUTF8());
+
+    // Scissors (production split, one undo step as the lane's scissors do).
+    const std::int64_t cut = snapped(start + (std::int64_t)std::llround(6.0 * 60.0 / bpm * sr) + 1371);
+    h.undo->executeUndoableInstrumentEdit("Split MIDI clip", [&] { return ctl.splitInstrumentMidiClip(whole, cut); });
+    InstrumentMidiClipId rightId = 0;
+    for (const auto& c : ctl.getClips())
+    {
+        rightId = c->id != whole ? c->id : rightId;
+    }
+    expect(ctl.getClips().size() == 2 && rightId != 0, (juce::String(label) + ": scissors split the event").toRawUTF8());
+    // Move the right half apart (production move, one undo step; snapped like a lane drag).
+    const std::int64_t rightStart = ctl.getClipById(rightId)->startSamples;
+    const std::int64_t delta = snapped(rightStart + (std::int64_t)std::llround(1.3 * 4.0 * 60.0 / bpm * sr) + 12347) - rightStart;
+    h.undo->executeUndoableInstrumentEdit("Move MIDI clip", [&] { return ctl.shiftInstrumentMidiClipsByDelta({ rightId }, delta); });
+    const auto bakeApart = ctl.loadRenderSnapshotForAudioThread();
+    const std::vector<Seg> expected = splitMoveReference(segsOf(*bakeWhole), cut, delta);
+    expect(segsOf(*bakeApart) == expected, (juce::String(label) + ": split + move plays as the sample reference says").toRawUTF8());
+    const InstrumentMidiClip* left = ctl.getClipById(whole);
+    const InstrumentMidiClip* right = ctl.getClipById(rightId);
+    const std::int64_t leftEnd = left->startSamples + left->lengthSamples;
+    const std::int64_t gapStart = leftEnd;
+    const std::int64_t gapEnd = right->startSamples;
+
+    // Merge events (the user's gesture).
+    selectMidi(h, tid, { whole, rightId });
+    h.messages.clear();
+    const int undoBefore = h.undo->undoStackSizeForDiagnostics();
+    h.merge->mergeSelectedEvents();
+    expect(h.messages.empty(), (juce::String(label) + ": Merge events is not refused" + (h.messages.empty() ? juce::String() : ": " + h.messages.back())).toRawUTF8());
+    expect(ctl.getClips().size() == 1 && h.undo->undoStackSizeForDiagnostics() == undoBefore + 1,
+           (juce::String(label) + ": one merged event, one undo step").toRawUTF8());
+    const auto bakeMerged = ctl.loadRenderSnapshotForAudioThread();
+    expect(segsOf(*bakeMerged) == expected, (juce::String(label) + ": every note-on / note-off at the same sample (independent reference)").toRawUTF8());
+    expect(bakeSame(bakeApart, bakeMerged), (juce::String(label) + ": CC, sustain, chase and pitch bend send the same values at the same samples").toRawUTF8());
+    bool silentGap = true;
+    for (const auto& s : bakeMerged->notes)
+    {
+        silentGap = silentGap && !(s.absSample >= gapStart && s.absSample < gapEnd);
+    }
+    expect(silentGap, (juce::String(label) + ": the gap stays empty").toRawUTF8());
+    const InstrumentMidiClip* merged = ctl.getClips().front().get();
+    expect(merged->startSamples == left->startSamples || merged->startSamples == start,
+           (juce::String(label) + ": the merged event starts where the left half started").toRawUTF8());
+    expect(merged->pattern.timelineNotes.size() == expected.size(),
+           (juce::String(label) + ": each audible note stored once (no copies from the split halves)").toRawUTF8());
+    if (merged->pattern.ticksPerQuarter > 32767)
+    {
+        // MIDI export: a Standard MIDI File holds at most 32767 ticks per quarter; the merged clip
+        // is written at 30720 PPQ, every note within half a file tick of its exact time.
+        juce::MidiFile file;
+        const InstrumentMidiClipExportResult ex = buildInstrumentMidiClipMidiFile(*merged, kTrackMidiOutputChannelAny, sr, file);
+        bool withinHalfTick = ex.ok && file.getTimeFormat() == 30720;
+        if (withinHalfTick && file.getNumTracks() >= 2)
+        {
+            const juce::MidiMessageSequence* seq = file.getTrack(1);
+            int ons = 0;
+            for (int i = 0; i < seq->getNumEvents(); ++i)
+            {
+                const juce::MidiMessage& m = seq->getEventPointer(i)->message;
+                if (!m.isNoteOn())
+                {
+                    continue;
+                }
+                ++ons;
+                const double mergedTicks = m.getTimeStamp() * (double)merged->pattern.ticksPerQuarter / 30720.0;
+                const double halfFileTick = 0.5 * (double)merged->pattern.ticksPerQuarter / 30720.0 + 1e-9;
+                bool near = false;
+                for (const auto& n : merged->pattern.timelineNotes)
+                {
+                    near = near || (n.midiNote == m.getNoteNumber() && std::abs((double)n.startTick - mergedTicks) <= halfFileTick);
+                }
+                withinHalfTick = withinHalfTick && near;
+            }
+            withinHalfTick = withinHalfTick && ons > 0;
+        }
+        expect(withinHalfTick,
+               (juce::String(label) + ": MIDI export above the SMF limit writes 30720 PPQ within half a file tick").toRawUTF8());
+    }
+    std::printf("       %s: merged PPQ %d (source %d), cut %lld, move %lld samples\n", label,
+                merged->pattern.ticksPerQuarter, ppq, (long long)(cut - start), (long long)delta);
+
+    // Undo / redo: the halves and their selection come back; redo the merge.
+    h.undo->invokeUndoFromWindowShortcut();
+    expect(ctl.getClips().size() == 2 && ctl.getClipById(whole) != nullptr && ctl.getClipById(rightId) != nullptr
+               && segsOf(*ctl.loadRenderSnapshotForAudioThread()) == expected && h.selection().size() == 2,
+           (juce::String(label) + ": undo restores both halves and their selection").toRawUTF8());
+    h.undo->invokeRedoFromWindowShortcut();
+    expect(ctl.getClips().size() == 1 && segsOf(*ctl.loadRenderSnapshotForAudioThread()) == expected,
+           (juce::String(label) + ": redo restores the merged event").toRawUTF8());
+
+    // Save / reopen: the stored ticks + PPQ give back the same samples (independent formula).
+    {
+        const juce::File file = freshDir("split-move-merge").getChildFile("split-move-merge.dalproj");
+        const bool saved = h.session.saveProjectToFile(h.transport, file, sr, nullptr,
+                                                       [&](const TrackId t) { return h.runtime->getMidiClipControllerForTrack(t); })
+                               .wasOk();
+        ProjectFileV1 read;
+        bool sameOnSamples = saved && readProjectFile(file, read).wasOk();
+        if (sameOnSamples)
+        {
+            std::vector<std::int64_t> fileOns;
+            for (const auto& row : read.experimentalInstrumentTracks)
+            {
+                if (row.trackId != tid)
+                {
+                    continue;
+                }
+                for (const auto& c : row.clips)
+                {
+                    const std::int64_t anchor = c.timelineAnchorSamples.value_or(c.startSamples);
+                    for (const auto& n : c.timelineNotes)
+                    {
+                        fileOns.push_back(referenceOnSample(anchor, n.startTick, c.bpm, c.ticksPerQuarter, sr));
+                    }
+                }
+            }
+            std::vector<std::int64_t> expectedOns;
+            for (const auto& s : expected)
+            {
+                expectedOns.push_back(s.on);
+            }
+            std::sort(fileOns.begin(), fileOns.end());
+            sameOnSamples = fileOns == expectedOns;
+        }
+        expect(sameOnSamples, (juce::String(label) + ": save / reopen keeps every note-on sample").toRawUTF8());
+    }
+
+    // Repeat: split the merged event again off-grid, move apart again, merge again: no drift.
+    // (Undo / redo re-created the clips: read the merged id again, never through an old pointer.)
+    const InstrumentMidiClipId mergedId = ctl.getClips().front()->id;
+    const auto bakeBefore2 = ctl.loadRenderSnapshotForAudioThread();
+    const std::int64_t cut2 = snapped(start + (std::int64_t)std::llround(9.0 * 60.0 / bpm * sr) + 777);
+    h.undo->executeUndoableInstrumentEdit("Split MIDI clip", [&] { return ctl.splitInstrumentMidiClip(mergedId, cut2); });
+    InstrumentMidiClipId right2 = 0;
+    for (const auto& c : ctl.getClips())
+    {
+        right2 = c->id != mergedId ? c->id : right2;
+    }
+    const std::int64_t r2Start = ctl.getClipById(right2)->startSamples;
+    const std::int64_t delta2 = snapped(r2Start + (std::int64_t)std::llround(0.7 * 4.0 * 60.0 / bpm * sr) + 4321) - r2Start;
+    h.undo->executeUndoableInstrumentEdit("Move MIDI clip", [&] { return ctl.shiftInstrumentMidiClipsByDelta({ right2 }, delta2); });
+    const std::vector<Seg> expected2 = splitMoveReference(segsOf(*bakeBefore2), cut2, delta2);
+    selectMidi(h, tid, { mergedId, right2 });
+    h.messages.clear();
+    h.merge->mergeSelectedEvents();
+    const auto after2 = segsOf(*ctl.loadRenderSnapshotForAudioThread());
+    if (!(h.messages.empty() && ctl.getClips().size() == 1 && after2 == expected2))
+    {
+        std::printf("       diag %s: msg='%s' clips=%d segs=%d expected=%d\n", label,
+                    h.messages.empty() ? "" : h.messages.back().toRawUTF8(), (int)ctl.getClips().size(), (int)after2.size(),
+                    (int)expected2.size());
+        for (size_t i = 0; i < juce::jmin(after2.size(), expected2.size()); ++i)
+        {
+            if (!(after2[i] == expected2[i]))
+            {
+                std::printf("       diag first diff: got on %lld off %lld n%d, want on %lld off %lld n%d\n", (long long)after2[i].on,
+                            (long long)after2[i].off, after2[i].note, (long long)expected2[i].on, (long long)expected2[i].off,
+                            expected2[i].note);
+                break;
+            }
+        }
+    }
+    expect(h.messages.empty() && ctl.getClips().size() == 1 && after2 == expected2,
+           (juce::String(label) + ": a second split / move / merge stays exact (no drift)").toRawUTF8());
+}
+
+void testSplitMoveMerge()
+{
+    struct Case
+    {
+        double sr;
+        double bpm;
+        bool snap;
+        int ppq;
+        const char* label;
+    };
+    const Case cases[] = {
+        { 48000.0, 120.0, false, 960, "48k 120 BPM snap off" },
+        { 48000.0, 120.0, true, 960, "48k 120 BPM snap on" },
+        { 44100.0, 120.0, true, 960, "44.1k 120 BPM snap on" },
+        { 44100.0, 133.0, false, 960, "44.1k 133 BPM snap off" },
+        { 48000.0, 97.0, true, 960, "48k 97 BPM snap on" },
+        { 44100.0, 76.0, false, 480, "44.1k 76 BPM snap off, 480 PPQ source (merged PPQ above the SMF limit)" },
+        { 48000.0, 60.0, false, 960, "48k 60 BPM snap off" },
+    };
+    for (const Case& c : cases)
+    {
+        // A fresh session per case: the session's timeline reference rate is fixed by its first
+        // save (TLD-1), so each sample rate needs its own session, as each project has its own.
+        Harness h;
+        const TrackId tid = h.session.appendExperimentalInstrumentShellTrack("Drums").value_or(kInvalidTrackId);
+        InstrumentTrackController* ctl = h.runtime->getOrCreateInstrumentRuntimeForTrack(tid).second;
+        expect(ctl != nullptr && ctl->bootstrapGrooveAgentShellForSessionTrack(tid), "drum row");
+        if (ctl == nullptr)
+        {
+            continue;
+        }
+        h.layout();
+        splitMoveMergeScenario(h, tid, *ctl, c.sr, c.bpm, c.snap, c.ppq, c.label);
+    }
+}
+
 int main(int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
@@ -1020,6 +1359,7 @@ int main(int argc, char** argv)
         testMidiMerge(h);
         testMidiTrackMerge(h);
     }
+    testSplitMoveMerge();
     std::printf("%d checks, %d failure(s)\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

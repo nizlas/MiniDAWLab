@@ -130,6 +130,13 @@ public:
     void applyWindowPlacementGroup(const ProjectFileMainWindowBoundsV1* bounds,
                                    const ProjectFileMidiEditorWorkspaceV1* workspace) noexcept;
 
+    /// Merge events replaced `oldIds` on `trackId` with `newId` (called inside the undo step, right
+    /// after the replacement). When the open editor shows one of the old events it re-binds to the
+    /// merged event at once (the old clip objects are gone). The replacement is remembered so undo
+    /// re-binds to the original events and redo to the merged one again (`rebindAfterInstrumentMusicalUndo`).
+    /// An editor that showed none of them is left as it is.
+    void noteMidiClipsReplaced(TrackId trackId, const std::vector<InstrumentMidiClipId>& oldIds, InstrumentMidiClipId newId);
+
     // --- Keep on top ----------------------------------------------------------------------------
     /// The editor's Keep on top state for this project / placement group. Remembered here, not in
     /// the window, so it survives closing the editor, switching events, re-binding after undo / redo
@@ -178,6 +185,17 @@ private:
     MidiEditorWorkspaceUiState midiEditorUiStateMemo_;
     std::optional<TrackId> midiEditorUiStateMemoTrackId_;
     bool keepOnTop_ = false;
+    /// Merge replacements seen while an editor showed the replaced events (bounded, newest last).
+    struct ClipReplacement
+    {
+        TrackId trackId = kInvalidTrackId;
+        std::vector<InstrumentMidiClipId> oldIds;
+        InstrumentMidiClipId activeOldId = 0;
+        InstrumentMidiClipId newId = 0;
+    };
+    std::vector<ClipReplacement> clipReplacements_;
+    /// Undo / redo of a remembered merge: re-bind to the side that exists now. True when re-bound.
+    bool rebindAcrossClipReplacement(InstrumentMidiClipId missingBoundId);
     std::function<juce::Component*()> keepOnTopOwnerProvider_;
 
     void rememberMidiEditorWindowBoundsIfWindowExists() noexcept;
